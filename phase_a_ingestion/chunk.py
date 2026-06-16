@@ -7,7 +7,7 @@ page breaks; each chunk is mapped back to the page where it starts, so
 chapter + page metadata travels with it for citations.
 
 Public API:
-    chunk_pages(cleaned_pages, chapter_index) -> list[Document]
+    chunk_pages(cleaned_pages, chapter_index, source, book) -> list[Document]
 """
 
 from __future__ import annotations
@@ -44,17 +44,35 @@ def _assemble_chapter(pages: list[dict]) -> tuple[str, list[int], list[dict]]:
     return _SEP.join(parts), offsets, pages  # Return joined text (string), offsets, and original page list
 
 
+def _chapter_label(
+    chapter_index: list[tuple[int, str]], pdf_page: int, source: str
+) -> str:
+    """Chapter for this page, or the book's source label when there's no TOC.
+
+    A book without an embedded TOC has an empty chapter_index, so every page
+    would otherwise be tagged "Unknown" and dropped by QA generation. Falling
+    back to the source label keeps those chunks usable and citable.
+    """
+    if not chapter_index:  # No TOC for this book — tag the whole book by source
+        return source
+    return chapter_for_page(chapter_index, pdf_page)
+
+
 def chunk_pages(
-    cleaned_pages: list[dict], chapter_index: list[tuple[int, str]]
+    cleaned_pages: list[dict],
+    chapter_index: list[tuple[int, str]],
+    source: str,
+    book: str,
 ) -> list[Document]:
-    """Split cleaned pages into Documents tagged with chapter + page."""
+    """Split cleaned pages into Documents tagged with book + chapter + page."""
     splitter = _splitter()
     docs: list[Document] = []
     chunk_id = 0
 
     # keyed is list of (chapter_title, page_dict) tuples
     keyed = [
-        (chapter_for_page(chapter_index, p["pdf_page"]), p) for p in cleaned_pages
+        (_chapter_label(chapter_index, p["pdf_page"], source), p)
+        for p in cleaned_pages
     ]
     # groupby walks through keyed and groups consecutive elements with the same key: returns (chapter_title, group) where group is tuples of (chapter_title, page_dict) for that chapter.
     for chapter, group in groupby(keyed, key=lambda kp: kp[0]):
@@ -86,10 +104,11 @@ def chunk_pages(
                     page_content=content,
                     metadata={
                         "chunk_id": chunk_id,
+                        "book": book,
                         "chapter": chapter,
                         "pdf_page": src["pdf_page"],
                         "book_page": src["book_page"],
-                        "source": "Hauschild et al., LCA: Theory and Practice",
+                        "source": source,
                     },
                 )
             )

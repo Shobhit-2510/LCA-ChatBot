@@ -18,10 +18,16 @@ from phase_b_query.prompt import PROMPT
 from phase_b_query.llm import get_llm
 
 
-def _cite(meta: dict) -> str: # meta = {'chapter': 'Chapter 1: Introduction to LCA', 'pdf_page': 5, 'book_page': 3}
-    """Human-readable page label, preferring the printed book page."""
+def _cite(meta: dict) -> str: # meta = {'source': 'Hauschild ...', 'chapter': 'Chapter 1', 'pdf_page': 5, 'book_page': 3}
+    """Human-readable citation, preferring the printed book page.
+
+    With multiple books in the store, the source label is prefixed so the
+    reader knows WHICH book a chapter/page refers to.
+    """
     page = meta.get("book_page") or meta.get("pdf_page")  # Use book page if available
-    return f"{meta.get('chapter', 'Unknown')}, p.{page}"  # Format as "Chapter_name, p.X"
+    label = f"{meta.get('chapter', 'Unknown')}, p.{page}"  # "Chapter_name, p.X"
+    source = meta.get("source")  # Citation label of the source book
+    return f"{source} — {label}" if source else label
 
 
 def format_context(docs: list[Document]) -> str:
@@ -53,10 +59,14 @@ def _sources(docs: list[Document]) -> list[dict]:
     seen, out = set(), []
     for d in docs:
         m = d.metadata
-        key = (m.get("chapter"), m.get("pdf_page"))  # Use (chapter, page) as unique key
+        # Include book in the key so the same chapter/page in two different
+        # books is not wrongly collapsed into one citation.
+        key = (m.get("book"), m.get("chapter"), m.get("pdf_page"))  # Unique key
         if key not in seen:  # Avoid duplicates
             seen.add(key)
             out.append({  # Add source metadata
+                "book": m.get("book"),
+                "source": m.get("source"),
                 "chapter": m.get("chapter"),
                 "pdf_page": m.get("pdf_page"),
                 "book_page": m.get("book_page"),

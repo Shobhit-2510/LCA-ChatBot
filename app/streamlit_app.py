@@ -26,7 +26,7 @@ from phase_b_query.rag_pipeline import answer
 # Configure page metadata
 st.set_page_config(page_title="Chat-LCA", page_icon="🤖")
 st.title("Chat-LCA")  # Page title
-st.caption("powered by Hauschild et al. — *LCA: Theory and Practice*")  # Subtitle
+st.caption("grounded in your registered LCA reference library")  # Subtitle
 
 
 def render_sources(sources: list[dict]) -> None:
@@ -36,7 +36,10 @@ def render_sources(sources: list[dict]) -> None:
     with st.expander(f"Sources ({len(sources)})"):  # Collapsible sources box
         for s in sources:
             page = s.get("book_page") or s.get("pdf_page")  # Use book page if available
-            st.markdown(f"- **{s.get('chapter', 'Unknown')}** — p.{page}")  # Show as bullet
+            book = s.get("source")  # Citation label of the source book
+            label = f"**{s.get('chapter', 'Unknown')}** — p.{page}"
+            # Prefix the book so the reader knows which reference it came from
+            st.markdown(f"- {book} — {label}" if book else f"- {label}")
 
 
 def to_lc_history(messages: list[dict]) -> list:

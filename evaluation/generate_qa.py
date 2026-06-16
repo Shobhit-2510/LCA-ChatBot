@@ -9,7 +9,7 @@ Usage:
     python -m evaluation.generate_qa --num-chunks 50 --pairs-per-chunk 10
 
 Output: data/processed/qa_pairs.jsonl
-    {"question", "reference", "chapter", "pdf_page"}
+    {"question", "reference", "book", "source", "chapter", "pdf_page"}
 """
 
 from __future__ import annotations
@@ -107,6 +107,8 @@ def _gen_from_chunk(llm, row: dict, k: int) -> list[dict]:
         {
             "question": p.question,
             "reference": p.answer,  # Reference answer from Claude
+            "book": meta.get("book"),  # Which registered book this came from
+            "source": meta.get("source"),  # Citation label of that book
             "chapter": meta.get("chapter"),
             "pdf_page": meta.get("pdf_page"),
         }
@@ -157,6 +159,8 @@ def generate(num_chunks: int, pairs_per_chunk: int) -> list[dict]:
             out.append({
                 "question": p.question,
                 "reference": p.answer,
+                "book": meta.get("book"),  # Which registered book this came from
+                "source": meta.get("source"),  # Citation label of that book
                 "chapter": meta.get("chapter"),
                 "pdf_page": meta.get("pdf_page"),
             })

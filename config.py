@@ -12,6 +12,39 @@ DATA_RAW = ROOT / "data" / "raw"  # Where to put the book PDF
 DATA_PROCESSED = ROOT / "data" / "processed"  # Cleaned text and chunks output
 CHROMA_DIR = ROOT / "chroma_db"  # Persisted vector database for retrieval
 
+# ── Source books (drop PDFs in data/raw, register them here) ─────────────
+# Every book is ingested into the SAME Chroma collection so retrieval spans
+# all of them. For each book:
+#   file   - PDF filename inside data/raw/
+#   book   - short stable id stored in metadata (disambiguates colliding
+#            chapter names like "1 Introduction" across different books)
+#   source - human-readable citation label shown to users and in the eval set
+# Books with an embedded table of contents get per-chapter tags automatically;
+# books without one fall back to being tagged by their `source` label so their
+# chunks are still retrieved AND used for QA generation.
+BOOKS = [
+    {
+        "file": "Textbook.pdf",
+        "book": "hauschild",
+        "source": "Hauschild et al., LCA: Theory and Practice",
+    },
+    {
+        "file": "Textbook_2.pdf",
+        "book": "ilcd",
+        "source": "European Commission – JRC, ILCD Handbook: General Guide for LCA (2010)",
+    },
+    {
+        "file": "Textbook_3.pdf",
+        "book": "guinee",
+        "source": "Guinée et al., Handbook on LCA: Operational Guide to the ISO Standards (2002)",
+    },
+    {
+        "file": "The_New_International_Standard.pdf",
+        "book": "finkbeiner",
+        "source": "Finkbeiner et al., The New International Standards for LCA: ISO 14040 & 14044, Int J LCA 11(2):80–85 (2006)",
+    },
+]
+
 # ── Phase A: chunking (paper's exact settings) ───────────────────────────
 CHUNK_SIZE = 1000  # Text chunk size in characters
 CHUNK_OVERLAP = 200  # Overlap between chunks for continuity

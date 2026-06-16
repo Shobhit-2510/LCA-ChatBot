@@ -84,12 +84,12 @@ python -m phase_a_ingestion.build_index
 ```
 
 This process:
-- Extracts text from data/raw/Textbook.pdf
+- Extracts text from every PDF registered in `config.BOOKS` (under data/raw/)
 - Chunks text with configurable size and overlap
 - Generates embeddings (downloads ~1.3GB model on first run)
 - Stores vectors in chroma_db/
 
-Expected time: 5-10 minutes on CPU.
+Expected time: 5-10 minutes per book on CPU.
 
 ### 5. Start chatbot
 
@@ -166,7 +166,22 @@ Edit `config.py` to customize system behavior:
 python -m phase_a_ingestion.build_index
 ```
 
-Deletes existing database and creates fresh index. Use when changing CHUNK_SIZE or source PDF.
+Deletes the existing database and rebuilds the index from every PDF in `config.BOOKS`. Use when changing CHUNK_SIZE, the embedding model, or replacing a source PDF.
+
+### Add a new source without a full rebuild
+
+To register and index an additional PDF without re-embedding everything:
+
+1. Drop the PDF in `data/raw/` and add an entry to `BOOKS` in `config.py`
+   (`file`, a short `book` id, and a `source` citation label).
+2. Embed only the new file and append it to the existing store:
+
+```bash
+python -m phase_a_ingestion.build_index --add YourFile.pdf
+```
+
+This embeds only the new book's chunks (seconds, not minutes), leaves the
+other books untouched, and skips any book already present in the store.
 
 ### Run evaluation
 
@@ -193,6 +208,12 @@ Retrieval-Augmented Generation combines three steps:
 3. Generation: LLM reads context and generates an informed response
 
 This approach constrains answers to the source material, reducing hallucinations and providing verifiable citations.
+
+## Limitations
+
+- **Text only — no visuals.** Ingestion extracts only the text layer of each PDF (PyMuPDF `get_text`), and the embedding model (`bge-large-en-v1.5`) is text-only. Images, figures, diagrams, charts, and equations are **not** read or indexed. A figure's caption is captured (it is text on the page), but the figure's visual content is not, so the chatbot cannot answer questions that depend on interpreting a diagram or chart.
+- **Tables are flattened.** Tables are captured only as the raw text PyMuPDF reads in reading order, which can be messy or lose structure.
+- **Scanned / image-only pages are skipped.** Pages with no text layer (e.g. scanned documents) produce empty text and are dropped during cleaning, contributing nothing to retrieval.
 
 ## Dependencies
 
