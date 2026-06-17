@@ -195,9 +195,36 @@ pairs (≈ `num-chunks × pairs-per-chunk` total), appended to
 `data/processed/qa_pairs.jsonl`. `run_eval` then answers each pair with RAG and a
 no-RAG baseline and scores both. Following the paper, **BERTScore and ROUGE-L are
 reported as recall** (paper Eq. 4 and Eq. 7 — the values the paper's 0.85 figure
-uses), alongside cosine similarity. `run_eval` checkpoints each answer to
-`eval_predictions.jsonl` and resumes on re-run, so re-scoring makes no new LLM
-calls.
+uses), alongside cosine similarity.
+
+**Two shared output files** (everything is tagged inside, not split across
+filenames):
+
+| File | One row per | Tagged with |
+|------|-------------|-------------|
+| `data/processed/eval_predictions.jsonl` | answered pair | `model`, `provider`, `book`, `question` |
+| `data/processed/eval_results.json` | model + book-filter run | `model`, `provider`, `books`, scores |
+
+`run_eval` resumes by `(model, question)`: a pair already answered by a given
+model is skipped, so re-running re-scores from cache with no new LLM calls. A
+results row is **upserted** — re-running the same model+book-filter replaces its
+row in place. Note `eval_predictions.jsonl` holds one record per *(pair × model
+evaluated)*, so its count is the number of answers run — not the number of QA
+pairs (a book you haven't evaluated contributes zero prediction records).
+
+#### Choosing the model (and provider)
+
+By default `run_eval` uses `config.LLM_PROVIDER` / `config.LLM_MODEL`. Override
+per run with `--model` (provider is inferred: `gpt*`/`o*` → openai, `claude*` →
+anthropic; pass `--provider` if it can't be inferred):
+
+```bash
+python -m evaluation.run_eval --books finkbeiner --model claude-sonnet-4-6
+python -m evaluation.run_eval --books finkbeiner --model gpt-5.4
+```
+
+QA **generation** is pinned separately to `config.QA_GEN_MODEL`
+(`claude-sonnet-4-6`) so the test set stays fixed no matter which model you grade.
 
 #### Generate Q&A for specific books only
 
@@ -215,19 +242,17 @@ Pass one or more `book` ids from `config.BOOKS`. Unknown ids fail loudly. Omit
 #### Evaluate specific books only
 
 `run_eval` takes the same `--books` filter to score only the pairs tagged with the
-given book id(s). A filtered run writes to its own checkpoint/result files (suffixed
-with the book ids, e.g. `eval_predictions.ilcd.jsonl`, `eval_results.ilcd.json`) so
-it never collides with the full-corpus run:
+given book id(s). Results land in the shared files, tagged by `book`/`model` inside
+each record:
 
 ```bash
 python -m evaluation.run_eval --books ilcd            # one book
 python -m evaluation.run_eval --books ilcd guinee     # a subset
 ```
 
-Only pairs that carry a matching `book` id are selectable (pairs generated before
-the multi-book registry have no id and are scored only by an unfiltered run). If a
-requested book has no pairs yet, `run_eval` stops and points you at `generate_qa
---books`. Omit `--books` to score across all pairs.
+Only pairs that carry a matching `book` id are selectable. If a requested book has
+no pairs yet, `run_eval` stops and points you at `generate_qa --books`. Omit
+`--books` to score across all pairs.
 
 ### Code quality checks
 

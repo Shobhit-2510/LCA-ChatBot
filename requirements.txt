@@ -24,6 +24,7 @@ streamlit
 
 # LLM — Phase B generator (see config.LLM_PROVIDER)
 langchain-anthropic     # Claude via ChatAnthropic (claude-opus-4-8)
+langchain-openai        # OpenAI via ChatOpenAI (gpt-4o, gpt-4o-mini, ...)
 
 # Evaluation (Part 2) — metrics, stats, plots
 bert-score

@@ -12,20 +12,16 @@ answers are appended to eval_predictions.jsonl as they finish, and re-running
 resumes from where it left off instead of recomputing.
 
 Usage:
-    python -m evaluation.run_eval --limit 240            # all books
-    python -m evaluation.run_eval --books ilcd           # one book only
-    python -m evaluation.run_eval --books ilcd guinee    # a subset
+    python -m evaluation.run_eval --limit 240                       # all books
+    python -m evaluation.run_eval --books ilcd                      # one book
+    python -m evaluation.run_eval --books finkbeiner --model gpt-5.4
 
-Both forms are safe to re-run to resume. A --books run writes to its own
-checkpoint/result files (suffixed with the book ids) so it never collides
-with the full-corpus run's checkpoint.
+There are exactly two output files, shared across every book/model run — each
+record is tagged INSIDE the file with its book + model + provider, so nothing
+collides and re-running resumes by (model, question):
 
-Output (full run):
-    data/processed/eval_predictions.jsonl       (per-pair answers; checkpoint)
-    data/processed/eval_results.json            (aggregate scores)
-Output (e.g. --books ilcd):
-    data/processed/eval_predictions.ilcd.jsonl
-    data/processed/eval_results.ilcd.json
+    data/processed/eval_predictions.jsonl   (one line per answered pair)
+    data/processed/eval_results.json        (one row per model+book-filter run)
 """
 
 from __future__ import annotations
@@ -38,28 +34,13 @@ from collections import deque
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 import config
-from phase_b_query.llm import get_llm
+from phase_b_query.llm import get_llm, infer_provider
 from phase_b_query.rag_pipeline import answer, _text
 from evaluation import metrics
 
 QA_IN = config.DATA_PROCESSED / "qa_pairs.jsonl"
-PREDS_OUT = config.DATA_PROCESSED / "eval_predictions.jsonl"
-RESULTS_OUT = config.DATA_PROCESSED / "eval_results.json"
-
-
-def _out_paths(books: set[str] | None):
-    """Checkpoint + results paths; suffixed with book ids for a --books run.
-
-    A filtered run uses its own files so its position-keyed checkpoint never
-    collides with the full-corpus run (whose indices differ).
-    """
-    if not books:
-        return PREDS_OUT, RESULTS_OUT
-    tag = ".".join(sorted(books))  # e.g. "guinee.ilcd"
-    return (
-        config.DATA_PROCESSED / f"eval_predictions.{tag}.jsonl",
-        config.DATA_PROCESSED / f"eval_results.{tag}.json",
-    )
+PREDS_OUT = config.DATA_PROCESSED / "eval_predictions.jsonl"  # one shared file
+RESULTS_OUT = config.DATA_PROCESSED / "eval_results.json"  # one shared file (list of rows)
 
 MAX_WORKERS = 6  # Number of parallel workers for answering
 RATE_PER_MIN = 45  # Requests per minute limit (org cap is 50 for Opus)
@@ -112,26 +93,42 @@ def rag_answer(question: str) -> str:
     return answer(question)["answer"]  # Use RAG pipeline
 
 
-def _load_checkpoint(preds_out) -> dict[int, dict]:
-    """Load previously completed predictions to avoid re-answering."""
-    if not preds_out.exists():
+def _load_checkpoint(model: str) -> dict[str, dict]:
+    """Predictions already made by `model`, keyed by question (for resume)."""
+    if not PREDS_OUT.exists():
         return {}
     done = {}
-    for line in open(preds_out, encoding="utf-8"):
+    for line in open(PREDS_OUT, encoding="utf-8"):
         rec = json.loads(line)
-        done[rec["idx"]] = rec  # Map index to prediction record
+        if rec.get("model") == model:  # Only this model's answers
+            done[rec["question"]] = rec  # Key by question, not position
     return done
+
+
+def _save_results(row: dict) -> None:
+    """Upsert one result row into the shared list, replacing same model+books."""
+    rows = []
+    if RESULTS_OUT.exists():
+        try:
+            loaded = json.loads(RESULTS_OUT.read_text(encoding="utf-8"))
+            rows = loaded if isinstance(loaded, list) else []
+        except json.JSONDecodeError:
+            rows = []
+    key = (row["model"], tuple(row["books"]))  # One row per model + book-filter
+    rows = [r for r in rows if (r.get("model"), tuple(r.get("books", []))) != key]
+    rows.append(row)
+    RESULTS_OUT.write_text(json.dumps(rows, indent=2), encoding="utf-8")
 
 
 def run(limit: int, books: set[str] | None = None) -> dict:
     """Evaluate RAG vs baseline on QA pairs: answer both, score both, show results.
 
     books: if given, only score pairs whose `book` id is in this set (see
-    config.BOOKS). Filtered runs use their own checkpoint/result files.
+    config.BOOKS). All runs share one predictions file and one results file;
+    records are tagged by model/book so they never collide.
     """
     if not QA_IN.exists():
         raise SystemExit(f"Run evaluation.generate_qa first — missing {QA_IN}")
-    preds_out, results_out = _out_paths(books)
 
     pairs = [json.loads(l) for l in open(QA_IN, encoding="utf-8")]  # Load all QA pairs
     if books:  # Keep only pairs tagged with one of the requested book ids
@@ -145,11 +142,12 @@ def run(limit: int, books: set[str] | None = None) -> dict:
         print(f"Filtered to {len(pairs)} pairs for book(s) {sorted(books)}")
     pairs = pairs[:limit]  # Apply limit after filtering
 
-    done = _load_checkpoint(preds_out)  # Load cached predictions
-    todo = [(i, qa) for i, qa in enumerate(pairs) if i not in done]  # Find what's left
+    model = config.LLM_MODEL
+    done = _load_checkpoint(model)  # This model's cached answers, keyed by question
+    todo = [qa for qa in pairs if qa["question"] not in done]  # What's left for this model
     print(
         f"Evaluating {len(pairs)} QA pairs (RAG vs no-RAG) — "
-        f"{len(done)} cached, {len(todo)} to answer, {MAX_WORKERS}-way / {RATE_PER_MIN} rpm"
+        f"{len(pairs) - len(todo)} cached, {len(todo)} to answer, {MAX_WORKERS}-way / {RATE_PER_MIN} rpm"
     )
 
     if todo:
@@ -159,30 +157,32 @@ def run(limit: int, books: set[str] | None = None) -> dict:
         get_retriever().invoke("warmup")  # Initialize Chroma client and embeddings
         get_llm()  # Initialize LLM
 
-        def answer_one(item) -> dict:
-            """Answer one QA pair with both RAG and baseline."""
-            i, qa = item
+        def answer_one(qa) -> dict:
+            """Answer one QA pair with both RAG and baseline (tagged in-record)."""
             return {
-                "idx": i,
+                "model": config.LLM_MODEL,  # Which generator produced rag+baseline
+                "provider": config.LLM_PROVIDER,
+                "book": qa.get("book"),  # Which book this pair came from
+                "question": qa["question"],  # Stable key across runs
                 "reference": qa["reference"],
                 "rag": rag_answer(qa["question"]),  # RAG answer
                 "baseline": baseline_answer(qa["question"]),  # Baseline answer
             }
 
-        # Answer all pairs in parallel with checkpointing
-        with open(preds_out, "a", encoding="utf-8") as ckpt:
+        # Answer all pairs in parallel, appending to the shared file as we go
+        with open(PREDS_OUT, "a", encoding="utf-8") as ckpt:
             with ThreadPoolExecutor(max_workers=MAX_WORKERS) as pool:
-                futures = [pool.submit(answer_one, item) for item in todo]
+                futures = [pool.submit(answer_one, qa) for qa in todo]
                 for n, fut in enumerate(as_completed(futures), start=1):
                     rec = fut.result()
                     ckpt.write(json.dumps(rec) + "\n")
                     ckpt.flush()  # Persist after each answer (resumable)
-                    done[rec["idx"]] = rec
+                    done[rec["question"]] = rec
                     if n % 10 == 0 or n == len(todo):
                         print(f"  answered {n}/{len(todo)} (total cached {len(done)})")
 
-    # Assemble results in order and score all
-    ordered = [done[i] for i in range(len(pairs)) if i in done]
+    # Gather this run's predictions (in pair order) and score them
+    ordered = [done[qa["question"]] for qa in pairs if qa["question"] in done]
     references = [r["reference"] for r in ordered]  # Ground truth answers
     rag_preds = [r["rag"] for r in ordered]  # RAG-generated answers
     base_preds = [r["baseline"] for r in ordered]  # Baseline answers
@@ -190,6 +190,9 @@ def run(limit: int, books: set[str] | None = None) -> dict:
     print(f"\nScoring {len(ordered)} pairs (first BERTScore call downloads roberta-large) ...")
     # Score both RAG and baseline with all three metrics
     results = {
+        "model": config.LLM_MODEL,  # Which generator these scores grade
+        "provider": config.LLM_PROVIDER,
+        "books": sorted(books) if books else ["all"],  # Which book-filter was scored
         "n": len(ordered),
         "rag": metrics.evaluate(rag_preds, references),  # RAG scores
         "no_rag": metrics.evaluate(base_preds, references),  # Baseline scores
@@ -197,8 +200,8 @@ def run(limit: int, books: set[str] | None = None) -> dict:
     }
 
     _print_table(results)  # Display results
-    results_out.write_text(json.dumps(results, indent=2), encoding="utf-8")  # Save results
-    print(f"\nSaved -> {results_out}")
+    _save_results(results)  # Upsert into the shared results list
+    print(f"\nSaved -> {RESULTS_OUT}  (model={results['model']}, books={results['books']})")
     return results
 
 
@@ -225,11 +228,33 @@ def main() -> None:
         metavar="BOOK_ID",
         help=(
             "only score pairs tagged with these book ids (see config.BOOKS, e.g. "
-            "ilcd guinee). Writes to book-specific checkpoint/result files. Omit "
-            "to score pairs from all books."
+            "ilcd guinee). Results are tagged by book inside the shared files. "
+            "Omit to score pairs from all books."
         ),
     )
+    ap.add_argument(
+        "--model",
+        metavar="MODEL_ID",
+        help=(
+            "generator to evaluate (e.g. gpt-4o, claude-opus-4-8); overrides "
+            "config.LLM_MODEL for this run. Provider is inferred from the id "
+            "(gpt*/o* -> openai, claude* -> anthropic) unless --provider is given."
+        ),
+    )
+    ap.add_argument(
+        "--provider",
+        choices=["anthropic", "openai"],
+        help="override the provider (only needed if it can't be inferred from --model)",
+    )
     args = ap.parse_args()
+
+    # Override the active generator for this run, BEFORE any LLM is built.
+    if args.model:
+        config.LLM_MODEL = args.model
+        config.LLM_PROVIDER = args.provider or infer_provider(args.model)
+    elif args.provider:
+        config.LLM_PROVIDER = args.provider
+    print(f"Evaluating generator: {config.LLM_PROVIDER} / {config.LLM_MODEL}")
 
     # Validate book ids against the registry so typos fail loudly
     known = {b["book"] for b in config.BOOKS}

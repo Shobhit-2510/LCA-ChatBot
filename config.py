@@ -58,9 +58,20 @@ TOP_K = 10  # Number of chunks to retrieve per question
 MMR_LAMBDA = 0.5  # Weight: 0=diversity, 1=relevance, 0.5=balanced
 
 # ── Phase B: LLM (swap freely; compare per the plan) ─────────────────────
-LLM_PROVIDER = "anthropic"  # LLM service provider
-LLM_MODEL = "claude-opus-4-8"  # Specific model
+# To compare providers, change these two lines and re-run the eval. Each
+# generator's answers are written to model-tagged files (e.g.
+# eval_results.<model>.json), so switching never reuses another model's cache.
+#   Anthropic: LLM_PROVIDER="anthropic", LLM_MODEL="claude-opus-4-8"
+#   OpenAI   : LLM_PROVIDER="openai",    LLM_MODEL="gpt-5.4" (use the exact id
+#              your OpenAI account serves; check platform.openai.com → Models)
+LLM_PROVIDER = "openai"  # "anthropic" | "openai"
+LLM_MODEL = "gpt-5.4"  # Model id for the provider above
 LLM_MAX_TOKENS = 1024  # Max tokens per response
+
+# QA-set generation is pinned to one model regardless of the eval generator
+# above, so the test set stays fixed while you compare answer models.
+QA_GEN_PROVIDER = "anthropic"
+QA_GEN_MODEL = "claude-sonnet-4-6"
 
 # ── Evaluation ───────────────────────────────────────────────────────────
 BERTSCORE_TARGET = 0.80  # Target BERTScore F1 from paper

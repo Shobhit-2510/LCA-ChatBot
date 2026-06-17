@@ -21,7 +21,7 @@ import random
 from pydantic import BaseModel, Field
 
 import config
-from phase_b_query.llm import get_llm
+from phase_b_query.llm import build_llm
 
 CHUNKS_IN = config.DATA_PROCESSED / "chunks.jsonl"  # Input chunks of book from Phase A was created when building the vector database
 QA_OUT = config.DATA_PROCESSED / "qa_pairs.jsonl"  # Output QA pairs
@@ -152,8 +152,11 @@ def generate(num_chunks: int, pairs_per_chunk: int, books: set[str] | None = Non
         List of QA pair dictionaries. Pairs are also persisted to JSONL file.
     """
     rows = _sample(_load_chunks(books), num_chunks)  # Sample chunks evenly across selected books
-    llm = get_llm().with_structured_output(QASet)  # LLM with structured output
-    print(f"Generating from {len(rows)} chunks x {pairs_per_chunk} pairs ...")
+    # QA generation is pinned to Claude (config.QA_GEN_*), independent of the
+    # eval generator, so the test set is identical no matter which model we grade.
+    qa_llm = build_llm(config.QA_GEN_PROVIDER, config.QA_GEN_MODEL)
+    llm = qa_llm.with_structured_output(QASet)  # LLM with structured output
+    print(f"Generating with {config.QA_GEN_MODEL} from {len(rows)} chunks x {pairs_per_chunk} pairs ...")
 
     out: list[dict] = []
     for i, row in enumerate(rows, start=1):
