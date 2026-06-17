@@ -53,8 +53,14 @@ _INSTRUCTION = (
 ) # k is a placeholder for string which will be replaced by the actual number of pairs when we use _INSTRUCTION.format(k=..., text=...) to create the final prompt for Claude.
 
 # In short, this function is used to load and filter book chunks from Phase A.
-def _load_chunks() -> list[dict]:
-    """Load chunks from Phase A, filtering for quality."""
+def _load_chunks(books: set[str] | None = None) -> list[dict]:
+    """Load chunks from Phase A, filtering for quality.
+
+    Args:
+        books: If given, keep only chunks whose metadata["book"] is in this set.
+               Use it to generate QA for specific books (e.g. newly added PDFs)
+               without re-generating pairs for books already covered.
+    """
     if not CHUNKS_IN.exists():  # Check if chunks.jsonl exists (Phase A output)
         raise SystemExit(f"Run Phase A first — missing {CHUNKS_IN}")
     rows = [json.loads(l) for l in open(CHUNKS_IN, encoding="utf-8")]  # Parse each line as JSON
@@ -63,6 +69,7 @@ def _load_chunks() -> list[dict]:
         for r in rows
         if len(r["text"]) >= MIN_CHARS  # Keep only chunks with 400+ characters
         and r["metadata"].get("chapter") not in SKIP_CHAPTERS  # Exclude front/back matter
+        and (books is None or r["metadata"].get("book") in books)  # Restrict to chosen books
     ]
 
 # This function samples n rows evenly from the input list of rows to ensure broad coverage across the book. If n is larger than the number of rows, it returns all rows.
@@ -125,7 +132,7 @@ def _save(rows: list[dict]) -> None:
     print(f"Saved {len(rows)} pairs -> {QA_OUT}")
 
 
-def generate(num_chunks: int, pairs_per_chunk: int) -> list[dict]:
+def generate(num_chunks: int, pairs_per_chunk: int, books: set[str] | None = None) -> list[dict]:
     """Generate QA pairs from globally sampled chunks without chapter-level distribution control.
 
     Samples chunks uniformly across the entire document and generates pairs from each chunk.
@@ -137,11 +144,14 @@ def generate(num_chunks: int, pairs_per_chunk: int) -> list[dict]:
     Args:
         num_chunks: Total number of chunks to sample from the entire document.
         pairs_per_chunk: Number of QA pairs to generate from each chunk.
+        books: If given, only sample chunks from these book ids (see config.BOOKS).
+               Pairs are appended to the existing qa_pairs.jsonl, so books already
+               covered are left untouched.
 
     Returns:
         List of QA pair dictionaries. Pairs are also persisted to JSONL file.
     """
-    rows = _sample(_load_chunks(), num_chunks)  # Sample chunks evenly across book
+    rows = _sample(_load_chunks(books), num_chunks)  # Sample chunks evenly across selected books
     llm = get_llm().with_structured_output(QASet)  # LLM with structured output
     print(f"Generating from {len(rows)} chunks x {pairs_per_chunk} pairs ...")
 
@@ -203,10 +213,26 @@ def main() -> None:
         default=5,
         help="QA pairs to generate from each chunk (default: 5)",
     )
+    ap.add_argument(
+        "--books",
+        nargs="+",
+        metavar="BOOK_ID",
+        help=(
+            "only sample chunks from these book ids (see config.BOOKS, e.g. "
+            "ilcd guinee finkbeiner). New pairs are appended, so books already "
+            "covered are not regenerated. Omit to sample from all books."
+        ),
+    )
     args = ap.parse_args()
 
+    # Validate book ids against the registry so typos fail loudly
+    known = {b["book"] for b in config.BOOKS}
+    books = set(args.books) if args.books else None
+    if books and (unknown := books - known):
+        raise SystemExit(f"Unknown book id(s): {sorted(unknown)}. Known: {sorted(known)}")
+
     # Generate QA pairs using unbalanced mode
-    generate(args.num_chunks, args.pairs_per_chunk)
+    generate(args.num_chunks, args.pairs_per_chunk, books)
 
 
 if __name__ == "__main__":
