@@ -20,7 +20,30 @@ _EMPTY = "[no answer]"
 
 
 def _safe(texts: list[str]) -> list[str]:
-    """Replace empty strings with placeholder to avoid bert-score crash."""
+    """
+    Replace empty strings with placeholder to avoid bert-score crash.
+
+    _EMPTY = "[no answer]"
+
+    texts = [
+        "Carbon footprint is the total greenhouse gas emissions.",  # normal
+        "",                                                          # empty string
+        "   ",                                                       # only spaces
+        "LCA stands for Life Cycle Assessment.",                     # normal
+        None,            # (if a None ever sneaks in)
+    ]
+
+    _safe(texts)
+
+    Result:
+    [
+        "Carbon footprint is the total greenhouse gas emissions.",  # kept as-is
+        "[no answer]",                                              # "" → placeholder
+        "[no answer]",                                              # "   " → placeholder
+        "LCA stands for Life Cycle Assessment.",                   # kept as-is
+        "[no answer]",                                              # None → placeholder
+    ]
+    """
     return [t if t and t.strip() else _EMPTY for t in texts]
 
 
@@ -29,7 +52,7 @@ def bertscore_f1(predictions: list[str], references: list[str]) -> float:
     from bert_score import score
 
     _, _, f1 = score(_safe(predictions), _safe(references), lang="en")  # Get F1 scores
-    return float(f1.mean())  # Return mean across all pairs
+    return float(f1.mean())  # Return harmonic mean across all pairs
 
 
 def cosine_sim(predictions: list[str], references: list[str]) -> float:
