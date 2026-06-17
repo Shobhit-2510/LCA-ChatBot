@@ -193,7 +193,11 @@ python -m evaluation.run_eval --limit 240
 `generate_qa` samples book chunks and asks Claude to write self-contained Q&A
 pairs (≈ `num-chunks × pairs-per-chunk` total), appended to
 `data/processed/qa_pairs.jsonl`. `run_eval` then answers each pair with RAG and a
-no-RAG baseline and scores both (BERTScore, cosine, ROUGE-L).
+no-RAG baseline and scores both. Following the paper, **BERTScore and ROUGE-L are
+reported as recall** (paper Eq. 4 and Eq. 7 — the values the paper's 0.85 figure
+uses), alongside cosine similarity. `run_eval` checkpoints each answer to
+`eval_predictions.jsonl` and resumes on re-run, so re-scoring makes no new LLM
+calls.
 
 #### Generate Q&A for specific books only
 
@@ -207,6 +211,23 @@ python -m evaluation.generate_qa --books ilcd guinee finkbeiner --num-chunks 50 
 
 Pass one or more `book` ids from `config.BOOKS`. Unknown ids fail loudly. Omit
 `--books` to sample across all registered books.
+
+#### Evaluate specific books only
+
+`run_eval` takes the same `--books` filter to score only the pairs tagged with the
+given book id(s). A filtered run writes to its own checkpoint/result files (suffixed
+with the book ids, e.g. `eval_predictions.ilcd.jsonl`, `eval_results.ilcd.json`) so
+it never collides with the full-corpus run:
+
+```bash
+python -m evaluation.run_eval --books ilcd            # one book
+python -m evaluation.run_eval --books ilcd guinee     # a subset
+```
+
+Only pairs that carry a matching `book` id are selectable (pairs generated before
+the multi-book registry have no id and are scored only by an unfiltered run). If a
+requested book has no pairs yet, `run_eval` stops and points you at `generate_qa
+--books`. Omit `--books` to score across all pairs.
 
 ### Code quality checks
 
