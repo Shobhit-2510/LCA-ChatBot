@@ -254,6 +254,57 @@ Only pairs that carry a matching `book` id are selectable. If a requested book h
 no pairs yet, `run_eval` stops and points you at `generate_qa --books`. Omit
 `--books` to score across all pairs.
 
+#### Merged (cross-book) result per model
+
+`--merge` re-scores a model's cached predictions across **all** books at once and
+upserts a single row (with every book listed by name in `books`). It makes **no
+LLM calls** — it only re-runs the metrics on answers already in
+`eval_predictions.jsonl`:
+
+```bash
+python -m evaluation.run_eval --merge                  # every fully-covered model
+python -m evaluation.run_eval --merge --model gpt-5.4  # one model
+```
+
+A merge is only allowed when the model has **fully evaluated every book that has
+QA pairs** (its prediction count per book matches that book's pair count). If a
+book is missing or only partially answered, `--merge` refuses and names the gap:
+
+```
+Cannot merge — gpt-5.4: not fully evaluated — missing hauschild (0/250), ilcd (0/240).
+Evaluate the remaining book(s) first, e.g.
+  python -m evaluation.run_eval --model gpt-5.4 --books hauschild ilcd
+```
+
+With `--model`, an incomplete model is a hard error; without it, incomplete models
+are skipped (with a reason) and only fully-covered ones are merged. Books that have
+no QA pairs (e.g. a freshly added PDF) are not part of the coverage requirement.
+Typical workflow: run the per-book evals you want, then run `--merge` once to
+refresh the cross-book rows.
+
+**How the merge is computed.** It does *not* average the per-book scores. It
+re-pools every cached prediction across all books into one list and recomputes each
+metric from scratch over that combined set — i.e. the mean over all `N` pairs
+(`N` = total pairs across the model's books):
+
+```
+merged_metric = (1/N) * Σ  score(prediction_i, reference_i)
+```
+
+Because the average is taken at the pair level, the merged value is a
+**pair-count-weighted (micro) average** of the per-book scores:
+
+```
+merged = Σ_b ( n_b · score_b ) / Σ_b n_b
+```
+
+where `n_b` is the number of pairs in book `b` and `score_b` is that book's mean.
+So larger books (e.g. hauschild at 250 pairs) pull the merged number more than
+small ones (finkbeiner at 40). This is micro-averaging, not a plain mean of the
+per-book numbers (macro-averaging). The three metrics aggregate this way:
+BERTScore recall, cosine, and ROUGE-L recall are each averaged over all `N` pooled
+pairs (see [`evaluation/metrics.py`](evaluation/metrics.py)).
+
 ### Code quality checks
 
 ```bash

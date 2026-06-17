@@ -120,6 +120,90 @@ def _save_results(row: dict) -> None:
     RESULTS_OUT.write_text(json.dumps(rows, indent=2), encoding="utf-8")
 
 
+def _expected_book_counts() -> dict[str, int]:
+    """How many QA pairs each book has (the coverage a merge must fully match)."""
+    counts: dict[str, int] = {}
+    for line in open(QA_IN, encoding="utf-8"):
+        b = json.loads(line).get("book")
+        if b:
+            counts[b] = counts.get(b, 0) + 1
+    return counts
+
+
+def merge_all(only_model: str | None = None) -> list[dict]:
+    """Re-score a model's cached predictions across ALL books (no LLM calls).
+
+    Reads eval_predictions.jsonl, groups by model, and upserts one merged row per
+    model whose `books` lists every evaluated book by name. A merge is only
+    allowed when the model has FULLY evaluated every book that has QA pairs;
+    otherwise it raises, naming the books still missing or partially answered.
+    Pass only_model to merge one model; omit to merge every fully-covered model.
+    """
+    if not PREDS_OUT.exists():
+        raise SystemExit(f"No predictions yet — run an evaluation first ({PREDS_OUT}).")
+
+    expected = _expected_book_counts()  # book -> required pair count
+    all_books = sorted(expected)
+
+    by_model: dict[str, list[dict]] = {}
+    for line in open(PREDS_OUT, encoding="utf-8"):
+        rec = json.loads(line)
+        if only_model and rec.get("model") != only_model:
+            continue
+        by_model.setdefault(rec["model"], []).append(rec)
+
+    if not by_model:
+        raise SystemExit(f"No cached predictions for model {only_model!r}.")
+
+    def _missing_books(recs: list[dict]) -> list[str]:
+        """Book ids this model hasn't fully evaluated yet (missing or partial)."""
+        have: dict[str, int] = {}
+        for r in recs:
+            have[r.get("book")] = have.get(r.get("book"), 0) + 1
+        return [b for b, need in sorted(expected.items()) if have.get(b, 0) < need]
+
+    out = []
+    skipped = []
+    for model, recs in by_model.items():
+        missing = _missing_books(recs)
+        if missing:
+            have = {b: sum(1 for r in recs if r.get("book") == b) for b in missing}
+            detail = ", ".join(f"{b} ({have[b]}/{expected[b]})" for b in missing)
+            msg = f"{model}: not fully evaluated — missing {detail}"
+            if only_model:  # Explicit target must be complete — hard error
+                raise SystemExit(
+                    f"Cannot merge — {msg}.\n"
+                    f"Evaluate the remaining book(s) first, e.g.\n"
+                    f"  python -m evaluation.run_eval --model {model} --books {' '.join(missing)}"
+                )
+            skipped.append(msg)  # Bulk mode — skip incomplete models
+            continue
+
+        print(f"\nMerging {model}: {len(recs)} predictions across {all_books}")
+        references = [r["reference"] for r in recs]
+        row = {
+            "model": model,
+            "provider": recs[0].get("provider"),
+            "books": all_books,  # Every book by name (full coverage guaranteed)
+            "n": len(recs),
+            "rag": metrics.evaluate([r["rag"] for r in recs], references),
+            "no_rag": metrics.evaluate([r["baseline"] for r in recs], references),
+            "target_bertscore": config.BERTSCORE_TARGET,
+        }
+        _print_table(row)
+        _save_results(row)
+        out.append(row)
+
+    for s in skipped:  # Tell the user which models were not merged and why
+        print(f"  skipped {s}")
+    if not out:
+        raise SystemExit(
+            f"No model has fully evaluated all books {all_books} — nothing to merge."
+        )
+    print(f"\nSaved {len(out)} merged row(s) -> {RESULTS_OUT}")
+    return out
+
+
 def run(limit: int, books: set[str] | None = None) -> dict:
     """Evaluate RAG vs baseline on QA pairs: answer both, score both, show results.
 
@@ -189,10 +273,12 @@ def run(limit: int, books: set[str] | None = None) -> dict:
 
     print(f"\nScoring {len(ordered)} pairs (first BERTScore call downloads roberta-large) ...")
     # Score both RAG and baseline with all three metrics
+    # Label the row with the actual books scored (names, not "all")
+    scored_books = sorted({r.get("book") for r in ordered if r.get("book")})
     results = {
         "model": config.LLM_MODEL,  # Which generator these scores grade
         "provider": config.LLM_PROVIDER,
-        "books": sorted(books) if books else ["all"],  # Which book-filter was scored
+        "books": sorted(books) if books else scored_books,  # Book names in this run
         "n": len(ordered),
         "rag": metrics.evaluate(rag_preds, references),  # RAG scores
         "no_rag": metrics.evaluate(base_preds, references),  # Baseline scores
@@ -246,7 +332,21 @@ def main() -> None:
         choices=["anthropic", "openai"],
         help="override the provider (only needed if it can't be inferred from --model)",
     )
+    ap.add_argument(
+        "--merge",
+        action="store_true",
+        help=(
+            "don't answer anything — re-score cached predictions across ALL books "
+            "and write one merged row (books=['all']) per model. With --model, "
+            "merge only that model; otherwise merge every model present."
+        ),
+    )
     args = ap.parse_args()
+
+    # Merge mode: aggregate existing predictions, no answering, then exit.
+    if args.merge:
+        merge_all(args.model)
+        return
 
     # Override the active generator for this run, BEFORE any LLM is built.
     if args.model:
