@@ -128,9 +128,9 @@ LCA-ChatBot/
 ├── app/                        User interface
 │   └── streamlit_app.py        Chat UI
 ├── evaluation/                 System evaluation
-│   ├── qa_generator.py         Generate test Q&A
+│   ├── generate_qa.py          Generate test Q&A pairs
 │   ├── metrics.py              Evaluation metrics
-│   └── compare.py              Model comparison
+│   └── run_eval.py             RAG vs no-RAG comparison
 ├── data/
 │   ├── raw/                    Input data
 │   └── processed/              Output artifacts
@@ -186,11 +186,27 @@ other books untouched, and skips any book already present in the store.
 ### Run evaluation
 
 ```bash
-python -m evaluation.qa_generator
-python -m evaluation.compare
+python -m evaluation.generate_qa --num-chunks 50 --pairs-per-chunk 5
+python -m evaluation.run_eval --limit 240
 ```
 
-Generates test Q&A pairs and computes evaluation metrics (BERT-score, ROUGE).
+`generate_qa` samples book chunks and asks Claude to write self-contained Q&A
+pairs (≈ `num-chunks × pairs-per-chunk` total), appended to
+`data/processed/qa_pairs.jsonl`. `run_eval` then answers each pair with RAG and a
+no-RAG baseline and scores both (BERTScore, cosine, ROUGE-L).
+
+#### Generate Q&A for specific books only
+
+When you add new PDFs to `config.BOOKS`, use `--books` to generate pairs for just
+those books without regenerating the ones already covered (new pairs are appended,
+not overwritten):
+
+```bash
+python -m evaluation.generate_qa --books ilcd guinee finkbeiner --num-chunks 50 --pairs-per-chunk 5
+```
+
+Pass one or more `book` ids from `config.BOOKS`. Unknown ids fail loudly. Omit
+`--books` to sample across all registered books.
 
 ### Code quality checks
 
