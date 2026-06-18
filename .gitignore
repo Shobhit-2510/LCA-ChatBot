@@ -22,3 +22,6 @@ chroma_db/
 .DS_Store
 .vscode/
 .idea/
+
+# Others
+Progress_Report.md
