@@ -65,7 +65,7 @@ MMR_LAMBDA = 0.5  # Weight: 0=diversity, 1=relevance, 0.5=balanced
 #   OpenAI   : LLM_PROVIDER="openai",    LLM_MODEL="gpt-5.4" (use the exact id
 #              your OpenAI account serves; check platform.openai.com → Models)
 LLM_PROVIDER = "openai"  # "anthropic" | "openai"
-LLM_MODEL = "gpt-5.4"  # Model id for the provider above
+LLM_MODEL = "gpt-5.4"  # Model id for the provider above # Model for chatbot answers # Default model for evaluation 
 LLM_MAX_TOKENS = 1024  # Max tokens per response
 
 # QA-set generation is pinned to one model regardless of the eval generator
