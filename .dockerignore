@@ -1,0 +1,16 @@
+# Keep the build context (and image) lean — these aren't needed at runtime.
+.git
+.venv
+venv
+__pycache__
+**/__pycache__
+*.pyc
+.env
+data/raw
+data/processed
+evaluation
+*.bak
+.vscode
+.idea
+.DS_Store
+Progress_Report.md
