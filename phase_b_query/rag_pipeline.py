@@ -15,7 +15,7 @@ from langchain_core.documents import Document
 
 from phase_b_query.retriever import get_retriever
 from phase_b_query.prompt import PROMPT
-from phase_b_query.llm import get_llm
+from phase_b_query.llm import get_llm, build_llm, infer_provider
 
 
 def _cite(meta: dict) -> str: # meta = {'source': 'Hauschild ...', 'chapter': 'Chapter 1', 'pdf_page': 5, 'book_page': 3}
@@ -85,8 +85,18 @@ def _text(content) -> str:
     return "".join(parts).strip()  # Join all text parts in single string and trim whitespace
 
 
-def answer(question: str, history: list | None = None) -> dict:
-    """Answer a question grounded in the retrieved book chunks."""
+def answer(
+    question: str,
+    history: list | None = None,
+    model: str | None = None,
+    provider: str | None = None,
+) -> dict:
+    """Answer a question grounded in the retrieved book chunks.
+
+    When `model` is given (e.g. from the Streamlit picker), that model answers;
+    otherwise the configured default is used. `provider` is inferred from the
+    model id when omitted.
+    """
     docs = get_retriever().invoke(question)  # Retrieve top-10 MMR chunks
     context = format_context(docs)  # Format chunks with source tags
 
@@ -94,5 +104,7 @@ def answer(question: str, history: list | None = None) -> dict:
     if history:  # Include conversation history if provided
         messages = [messages[0], *history, messages[1]]  # Inject history between system and human # messages[0] is system message, messages[1] is human message, history goes in between
 
-    response = get_llm().invoke(messages)  # Call Claude to generate answer
+    # Default to config; otherwise build the requested model (cached per id).
+    llm = get_llm() if model is None else build_llm(provider or infer_provider(model), model)
+    response = llm.invoke(messages)  # Call the LLM to generate answer
     return {"answer": _text(response.content), "sources": _sources(docs)}  # Return answer + sources

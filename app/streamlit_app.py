@@ -21,12 +21,22 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__)))) 
 import streamlit as st
 from langchain_core.messages import AIMessage, HumanMessage
 
+import config
 from phase_b_query.rag_pipeline import answer
 
 # Configure page metadata
 st.set_page_config(page_title="Chat-LCA", page_icon="🤖")
 st.title("Chat-LCA")  # Page title
 st.caption("grounded in your registered LCA reference library")  # Subtitle
+
+# Sidebar: pick which model answers. Defaults to the configured chat model
+# when it's in the list, else the first entry.
+with st.sidebar:
+    default_idx = (
+        config.CHAT_MODELS.index(config.LLM_MODEL)
+        if config.LLM_MODEL in config.CHAT_MODELS else 0
+    )
+    model = st.selectbox("Chat model", config.CHAT_MODELS, index=default_idx)
 
 
 def render_sources(sources: list[dict]) -> None:
@@ -61,7 +71,9 @@ if "messages" not in st.session_state:
 for msg in st.session_state.messages:
     with st.chat_message(msg["role"]):  # User or assistant message bubble
         st.markdown(msg["content"])  # Show message text
-        if msg["role"] == "assistant":  # If assistant, also show sources
+        if msg["role"] == "assistant":  # If assistant, also show model + sources
+            if msg.get("model"):
+                st.caption(f"answered by {msg['model']}")  # Which model produced this turn
             render_sources(msg.get("sources", []))
 
 # Handle new question from user
@@ -77,9 +89,10 @@ if question:
 
     # Get RAG answer with loading indicator
     with st.chat_message("assistant"):
-        with st.spinner("Searching the textbook…"):
-            result = answer(question, history=history)  # Call RAG pipeline
+        with st.spinner(f"Searching the textbook… ({model})"):
+            result = answer(question, history=history, model=model)  # Call RAG pipeline with the picked model
         st.markdown(result["answer"])  # Display answer
+        st.caption(f"answered by {model}")  # Show which model produced this answer
         render_sources(result["sources"])  # Display sources
 
     # Save assistant response to history (for next turn's context)
@@ -87,4 +100,5 @@ if question:
         "role": "assistant",
         "content": result["answer"],
         "sources": result["sources"],
+        "model": model,  # Record which model answered this turn
     })

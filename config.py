@@ -68,6 +68,15 @@ LLM_PROVIDER = "openai"  # "anthropic" | "openai"
 LLM_MODEL = "gpt-5.4"  # Model id for the provider above # Model for chatbot answers # Default model for evaluation 
 LLM_MAX_TOKENS = 1024  # Max tokens per response
 
+# Models offered in the Streamlit model picker. Edit this list freely; the
+# provider for each is inferred from the id (gpt-* -> openai, claude-* ->
+# anthropic) via phase_b_query.llm.infer_provider.
+CHAT_MODELS = [
+    "gpt-5.4",
+    "claude-opus-4-8",
+    "claude-sonnet-4-6",
+]
+
 # QA-set generation is pinned to one model regardless of the eval generator
 # above, so the test set stays fixed while you compare answer models.
 QA_GEN_PROVIDER = "anthropic"
