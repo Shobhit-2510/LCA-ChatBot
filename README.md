@@ -1,3 +1,13 @@
+---
+title: Chat-LCA
+emoji: 🤖
+colorFrom: blue
+colorTo: green
+sdk: streamlit
+app_file: app/streamlit_app.py
+pinned: false
+---
+
 # LCA ChatBot
 
 A Retrieval-Augmented Generation (RAG) chatbot powered by Claude for answering questions about Life Cycle Assessment (LCA) concepts and methodologies, grounded in the Hauschild et al. textbook "LCA: Theory and Practice".
