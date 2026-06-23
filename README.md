@@ -120,6 +120,52 @@ Type questions naturally in the chat interface. Examples:
 
 Each answer includes source citations in the format "Chapter Name, p.XX".
 
+## Deployment (Hugging Face Spaces)
+
+The chatbot is hosted live on Hugging Face Spaces:
+**https://huggingface.co/spaces/sshobhit1106/LCA-ChatBot-Streamlit**
+
+The Space runs the **Docker SDK** (HF retired the standalone Streamlit SDK), so
+Streamlit is launched from a [`Dockerfile`](Dockerfile) rather than auto-detected.
+
+### How it works
+
+- **Space config lives in the README front matter.** The YAML block at the top of
+  this file (`sdk: docker`, `app_port: 7860`, title, emoji, colors) is read by HF
+  to configure the Space.
+- **Container.** [`Dockerfile`](Dockerfile) builds on `python:3.11-slim`, installs
+  `requirements.txt`, copies the app, and starts Streamlit on port **7860** (the
+  port HF Spaces expects). It runs as a non-root user (UID 1000, the HF
+  convention) with a writable `HOME` so the bge-large embedding model can cache
+  under `~/.cache/huggingface` on first boot. CORS/XSRF are disabled because the
+  Space is served inside an iframe.
+- **Vector store ships in the image.** The pre-built `chroma_db/` is committed to
+  the repo so no ingestion runs on the Space — the chatbot is query-ready at boot.
+  Because HF rejects large non-LFS blobs (>10 MB), the Chroma binaries
+  (`*.bin`, `*.sqlite3`, `*.pickle`) are tracked via **Git LFS** — see
+  [`.gitattributes`](.gitattributes).
+- **API key.** `ANTHROPIC_API_KEY` is **not** committed; it is set as a **Space
+  secret** in the HF Space settings and read from the environment at runtime
+  (same variable name as the local `.env`).
+
+### Deploying an update
+
+The HF Space is wired up as a git remote named `space`. Push to it to redeploy:
+
+```bash
+git push space main
+```
+
+HF rebuilds the Docker image and restarts the Space automatically. To re-add the
+remote on a fresh clone:
+
+```bash
+git remote add space https://huggingface.co/spaces/sshobhit1106/LCA-ChatBot-Streamlit
+```
+
+If you rebuild `chroma_db/` locally, commit the regenerated LFS-tracked binaries
+before pushing so the Space serves the updated index.
+
 ## Project Structure
 
 ```
@@ -144,11 +190,13 @@ LCA-ChatBot/
 ├── data/
 │   ├── raw/                    Input data
 │   └── processed/              Output artifacts
-├── chroma_db/                  Vector database (generated)
+├── chroma_db/                  Vector database (generated, shipped via Git LFS)
 ├── config.py                   Global configuration
 ├── requirements.txt            Dependencies
+├── Dockerfile                  Hugging Face Spaces (Docker SDK) image
+├── .gitattributes              Git LFS rules for chroma_db/ binaries
 ├── .env                        API keys (not in git)
-└── Readme.md                   This file
+└── README.md                   This file (also holds the HF Space config)
 ```
 
 ## Configuration
