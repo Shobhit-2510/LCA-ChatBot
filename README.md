@@ -120,6 +120,39 @@ Type questions naturally in the chat interface. Examples:
 
 Each answer includes source citations in the format "Chapter Name, p.XX".
 
+## Report Generator (PDF → fixed-template carbon footprint report)
+
+The app is multipage. Besides the chat, a **Report Generator** page (sidebar
+nav, or the "📄 Report Generator" link on the chat page) turns an uploaded LCA
+study into a **Product Carbon Footprint Study Report** that follows the paper's
+fixed ISO 14067:2018 template (Appendix D).
+
+How it works:
+
+1. Upload a PDF (an LCA study or article) and pick a model.
+2. The PDF is extracted, cleaned, and chunked with the same Phase A pipeline,
+   then embedded into an **ephemeral, in-memory vector store** (it never enters
+   `chroma_db/`).
+3. A set of per-section retrieval queries (functional unit, system boundary,
+   data sources, carbon footprint by life cycle stage, etc.) pull the most
+   relevant passages via MMR.
+4. A single LLM call fills the fixed template from those passages, marking any
+   field the study doesn't cover as **`[Information not provided]`** rather than
+   inventing it.
+5. The report renders as Markdown with **download buttons for both `.md` and
+   `.docx`** (the Word file is built from the Markdown by
+   [phase_c_report/docx_export.py](phase_c_report/docx_export.py)); if the study
+   contains per-stage carbon numbers, a pie chart of the stage shares is shown.
+
+This adapts the paper's third pillar. The paper generated reports via a
+code-interpreter agent reading a CSV of LCIA results; here the input is an
+arbitrary PDF processed by RAG, so the carbon-by-stage table is filled only
+from numbers the study actually contains. Relevant settings live in
+[config.py](config.py): `REPORT_MAX_TOKENS` (larger output cap than the chat's
+`LLM_MAX_TOKENS`) and `REPORT_TOP_K` (chunks per section query). The pipeline is
+in [phase_c_report/](phase_c_report/) and the page is
+[app/pages/1_Report_Generator.py](app/pages/1_Report_Generator.py).
+
 ## Deployment (Hugging Face Spaces)
 
 The chatbot is hosted live on Hugging Face Spaces:

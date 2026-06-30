@@ -77,6 +77,14 @@ CHAT_MODELS = [
     "claude-sonnet-4-6",
 ]
 
+# ── Phase C: report generation (PDF -> RAG -> fixed template) ─────────────
+# A filled carbon-footprint report is far longer than a chat answer, so it
+# needs a larger output cap than LLM_MAX_TOKENS (1024). REPORT_TOP_K is the
+# number of chunks fetched per per-section retrieval query; kept small because
+# several queries run (one per template section) and their hits are unioned.
+REPORT_MAX_TOKENS = 4096  # Max output length for a generated report
+REPORT_TOP_K = 6  # Chunks retrieved per section query (from the uploaded study)
+
 # QA-set generation is pinned to one model regardless of the eval generator
 # above, so the test set stays fixed while you compare answer models.
 QA_GEN_PROVIDER = "anthropic"

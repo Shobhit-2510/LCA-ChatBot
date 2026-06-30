@@ -37,6 +37,14 @@ with st.sidebar:
         if config.LLM_MODEL in config.CHAT_MODELS else 0
     )
     model = st.selectbox("Chat model", config.CHAT_MODELS, index=default_idx)
+    # Link to the second page where users turn an uploaded LCA study into a
+    # fixed-template carbon footprint report (Streamlit renders nav buttons for
+    # discovered pages automatically; this is an explicit, labelled shortcut).
+    st.page_link(
+        "pages/1_Report_Generator.py",
+        label="📄 Report Generator",
+        help="Upload an LCA study (PDF) and generate a carbon footprint report",
+    )
 
 
 def render_sources(sources: list[dict]) -> None:

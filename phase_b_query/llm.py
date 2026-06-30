@@ -43,21 +43,24 @@ def infer_provider(model: str) -> str:
     )
 
 
-@lru_cache(maxsize=None)  # Cache one client per (provider, model) so swaps are cheap
-def build_llm(provider: str, model: str):
+@lru_cache(maxsize=None)  # Cache one client per (provider, model, max_tokens)
+def build_llm(provider: str, model: str, max_tokens: int | None = None):
     """Return a chat model for an explicit provider + model id.
 
     This is the swappable core: get_llm() uses the config defaults, while the
-    eval runner and QA generator can request a specific model directly.
+    eval runner, QA generator, and report generator can request a specific
+    model directly. `max_tokens` overrides the default output cap (e.g. the
+    report generator passes config.REPORT_MAX_TOKENS for long reports).
     """
     provider = provider.lower()
+    max_tokens = config.LLM_MAX_TOKENS if max_tokens is None else max_tokens
 
     if provider == "anthropic":
         from langchain_anthropic import ChatAnthropic
 
         return ChatAnthropic(
             model=model,  # e.g. claude-opus-4-8 / claude-sonnet-4-6
-            max_tokens=config.LLM_MAX_TOKENS,  # Max output length
+            max_tokens=max_tokens,  # Max output length
             timeout=60,  # Request timeout in seconds
             max_retries=8,  # Retry on rate limit (429) errors with backoff
         )  # reads ANTHROPIC_API_KEY from .env
@@ -70,7 +73,7 @@ def build_llm(provider: str, model: str):
         # value don't 400; langchain-openai maps max_tokens to the right field.
         return ChatOpenAI(
             model=model,  # OpenAI model id
-            max_tokens=config.LLM_MAX_TOKENS,  # Max output length
+            max_tokens=max_tokens,  # Max output length
             timeout=60,  # Request timeout in seconds
             max_retries=8,  # Retry on rate limit (429) errors with backoff
         )  # reads OPENAI_API_KEY from .env

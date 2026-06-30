@@ -22,6 +22,9 @@ langchain-chroma        # LangChain Chroma vectorstore integration
 # Chat UI (Phase B / Step 6)
 streamlit
 
+# Report export (Phase C) — render the generated Markdown report to .docx
+python-docx       # imported as `docx`
+
 # LLM — Phase B generator (see config.LLM_PROVIDER)
 langchain-anthropic     # Claude via ChatAnthropic (claude-opus-4-8)
 langchain-openai        # OpenAI via ChatOpenAI (gpt-4o, gpt-4o-mini, ...)
