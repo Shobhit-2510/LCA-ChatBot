@@ -19,6 +19,9 @@ langchain-huggingface   # HuggingFaceEmbeddings wrapper (bge-large-en-v1.5)
 chromadb
 langchain-chroma        # LangChain Chroma vectorstore integration
 
+# Knowledge graph (Phase A2 + hybrid retrieval) — GraphRAG augmentation
+networkx                # in-memory graph store (no server; file-based)
+
 # Chat UI (Phase B / Step 6)
 streamlit
 

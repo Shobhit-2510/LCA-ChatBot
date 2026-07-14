@@ -90,5 +90,26 @@ REPORT_TOP_K = 6  # Chunks retrieved per section query (from the uploaded study)
 QA_GEN_PROVIDER = "anthropic"
 QA_GEN_MODEL = "claude-sonnet-4-6"
 
+# ── Phase A2 + B: Knowledge Graph (GraphRAG) ─────────────────────────────
+# A NetworkX graph of LCA entities/relationships, extracted offline from the
+# same chunks and used ONLINE to augment vector retrieval (hybrid GraphRAG).
+# The whole graph path is gated by USE_GRAPH; when False (or the graph files
+# are missing) the chatbot behaves exactly as the pure-vector version.
+GRAPH_DIR = ROOT / "graph"  # Persisted graph artifacts (committed like chroma_db)
+USE_GRAPH = True  # Master on/off switch for hybrid graph retrieval
+
+# Phase A2 extraction (offline, one-time). Pinned to Claude Haiku so the
+# ~8,911-chunk extraction is cheap; separate from the chat/eval models.
+GRAPH_EXTRACT_PROVIDER = "anthropic"
+GRAPH_EXTRACT_MODEL = "claude-haiku-4-5-20251001"  # Cheapest Claude for bulk extraction
+GRAPH_EXTRACT_MAX_TOKENS = 1500  # Enough for a chunk's worth of JSON triples
+GRAPH_MERGE_THRESHOLD = 0.92  # Cosine ≥ this ⇒ two node names are the same entity
+
+# Phase B online retrieval from the graph
+GRAPH_HOPS = 1  # Traversal depth from each linked entity
+GRAPH_MAX_ENTITIES = 5  # Max question entities linked into the graph
+GRAPH_MAX_FACTS = 30  # Max relationship facts injected into the prompt
+GRAPH_LINK_THRESHOLD = 0.55  # Min cosine to link a question to a graph node
+
 # ── Evaluation ───────────────────────────────────────────────────────────
 BERTSCORE_TARGET = 0.80  # Target BERTScore F1 from paper

@@ -60,6 +60,17 @@ def render_sources(sources: list[dict]) -> None:
             st.markdown(f"- {book} — {label}" if book else f"- {label}")
 
 
+def render_graph_facts(facts: list[dict]) -> None:
+    """Show the knowledge-graph relationships used, in a collapsible section."""
+    if not facts:
+        return
+    with st.expander(f"🕸️ Knowledge graph ({len(facts)} connections)"):
+        for f in facts:
+            rel = f.get("relation", "related_to").replace("_", " ")
+            cite = f" _( {f['citation']} )_" if f.get("citation") else ""
+            st.markdown(f"- **{f['subject']}** —{rel}→ **{f['object']}**{cite}")
+
+
 def to_lc_history(messages: list[dict]) -> list:
     """Convert chat history to LangChain message objects for context."""
     history = []
@@ -82,6 +93,7 @@ for msg in st.session_state.messages:
         if msg["role"] == "assistant":  # If assistant, also show model + sources
             if msg.get("model"):
                 st.caption(f"answered by {msg['model']}")  # Which model produced this turn
+            render_graph_facts(msg.get("graph_facts", []))
             render_sources(msg.get("sources", []))
 
 # Handle new question from user
@@ -101,6 +113,7 @@ if question:
             result = answer(question, history=history, model=model)  # Call RAG pipeline with the picked model
         st.markdown(result["answer"])  # Display answer
         st.caption(f"answered by {model}")  # Show which model produced this answer
+        render_graph_facts(result.get("graph_facts", []))  # Graph connections used
         render_sources(result["sources"])  # Display sources
 
     # Save assistant response to history (for next turn's context)
@@ -108,5 +121,6 @@ if question:
         "role": "assistant",
         "content": result["answer"],
         "sources": result["sources"],
+        "graph_facts": result.get("graph_facts", []),  # Persist for history replay
         "model": model,  # Record which model answered this turn
     })

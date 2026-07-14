@@ -52,7 +52,7 @@ def bertscore_recall(predictions: list[str], references: list[str]) -> float:
     """Mean BERTScore recall (paper Eq. 4 — the metric the paper reports)."""
     from bert_score import score
 
-    r, _, _ = score(_safe(predictions), _safe(references), lang="en")  # Recall, precision, F1
+    _, r, _ = score(_safe(predictions), _safe(references), lang="en")  # Precision, recall, F1
     return float(r.mean())  # Paper uses the recall value of BERTScore
 
 

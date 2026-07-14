@@ -21,6 +21,9 @@ from langchain_core.prompts import ChatPromptTemplate
 SYSTEM = (
     "You are an LCA expert assistant.\n"
     "Answer ONLY from the context below.\n"
+    "The context may include a 'Knowledge graph' block summarizing how the "
+    "relevant LCA concepts connect; use it to link facts across chapters, but "
+    "ground your wording and citations in the retrieved passages.\n"
     "If the answer is not there, say so.\n"
     "Respond with only the final answer — do not narrate your reasoning."
 ) # these all are combined into a single string with newlines.

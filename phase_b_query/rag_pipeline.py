@@ -16,6 +16,7 @@ from langchain_core.documents import Document
 from phase_b_query.retriever import get_retriever
 from phase_b_query.prompt import PROMPT
 from phase_b_query.llm import get_llm, build_llm, infer_provider
+from phase_b_query import graph_store
 
 
 def _cite(meta: dict) -> str: # meta = {'source': 'Hauschild ...', 'chapter': 'Chapter 1', 'pdf_page': 5, 'book_page': 3}
@@ -100,6 +101,13 @@ def answer(
     docs = get_retriever().invoke(question)  # Retrieve top-10 MMR chunks
     context = format_context(docs)  # Format chunks with source tags
 
+    # Hybrid GraphRAG: link the question to graph entities and prepend a compact
+    # "how these concepts connect" block. Falls back silently to pure vector RAG
+    # when the graph is disabled or its artifacts are missing (is_available()).
+    graph_block, graph_facts = graph_store.graph_context(question)
+    if graph_block:
+        context = f"Knowledge graph (concept relationships):\n{graph_block}\n\n{context}"
+
     messages = PROMPT.format_messages(context=context, question=question)  # Fill prompt template
     if history:  # Include conversation history if provided
         messages = [messages[0], *history, messages[1]]  # Inject history between system and human # messages[0] is system message, messages[1] is human message, history goes in between
@@ -107,4 +115,9 @@ def answer(
     # Default to config; otherwise build the requested model (cached per id).
     llm = get_llm() if model is None else build_llm(provider or infer_provider(model), model)
     response = llm.invoke(messages)  # Call the LLM to generate answer
-    return {"answer": _text(response.content), "sources": _sources(docs)}  # Return answer + sources
+    # Return answer + chunk sources + the graph facts used (for UI display).
+    return {
+        "answer": _text(response.content),
+        "sources": _sources(docs),
+        "graph_facts": graph_facts,
+    }
