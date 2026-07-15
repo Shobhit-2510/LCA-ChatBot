@@ -11,11 +11,6 @@ venv/
 # ── Secrets ──────────────────────────────────────────────────────────────
 .env
 
-# ── Data & generated artifacts (large / regenerable) ─────────────────────
-data/raw/*
-!data/raw/.gitkeep
-data/processed/*
-!data/processed/.gitkeep
 # chroma_db/ is committed (via Git LFS) so the deployed app ships with the
 # pre-built vector store — see .gitattributes.
 
@@ -23,7 +18,3 @@ data/processed/*
 .DS_Store
 .vscode/
 .idea/
-
-# Others
-Progress_Report.md
-2026+IIPP_Final_Report.docx

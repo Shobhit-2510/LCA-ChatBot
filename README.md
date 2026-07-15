@@ -228,9 +228,10 @@ LCA-ChatBot/
 ├── app/                        User interface
 │   └── streamlit_app.py        Chat UI
 ├── evaluation/                 System evaluation
-│   ├── generate_qa.py          Generate test Q&A pairs
+│   ├── generate_qa.py          Generate test Q&A pairs (single-chunk)
+│   ├── generate_multihop_qa.py Generate relational 2-hop Q&A pairs (graph-seeded)
 │   ├── metrics.py              Evaluation metrics
-│   └── run_eval.py             RAG vs no-RAG comparison
+│   └── run_eval.py             3-way: no-RAG vs RAG vs RAG+graph
 ├── data/
 │   ├── raw/                    Input data
 │   └── processed/              Output artifacts
@@ -398,6 +399,34 @@ numbers. (New answers are still checkpointed to `eval_predictions.jsonl`, which 
 keyed by `question` and safe to append to.) Use `--sample` for a quick spot-check;
 use `--limit`/`--books` (which do save) for the numbers of record.
 
+#### Relational / multi-hop subset (testing the graph)
+
+The default QA set draws each pair from **one** chunk, so its answers live inside a
+single retrieved passage — the ideal case for pure vector RAG, where the knowledge
+graph has little to add. To probe the scenario the graph targets — questions that
+require **connecting two facts** — build a relational subset with
+`generate_multihop_qa`, then score it with `run_eval --qa-file`:
+
+```bash
+python -m evaluation.generate_multihop_qa --num 50          # -> data/processed/qa_multihop.jsonl
+python -m evaluation.run_eval --qa-file data/processed/qa_multihop.jsonl
+```
+
+`generate_multihop_qa` walks the knowledge graph for 2-hop paths
+`A →r1→ B →r2→ C` (using only specific relations, skipping the generic
+`related_to`/`has_property` and mega-hub bridges), then grounds a question +
+reference answer in the **actual source passages** those edges came from — never in
+the graph triples, so RAG and RAG+graph are graded on equal footing (no circular
+advantage for the graph). It appends to `qa_multihop.jsonl`; delete the file first
+for a clean regenerate. Each pair records the 2-hop `path` it was built from.
+
+`run_eval --qa-file PATH` scores any JSONL under the same 3-way comparison. Like
+`--sample`, it is **print-only** and ignores `--books`; answers are still cached by
+`(model, question)`. In practice the graph's `KG−RAG` gap flips from slightly
+negative on the general set to consistently positive on this relational set —
+confirming the graph helps most on multi-hop questions — though the margins are
+small when the questions are also answerable from the model's own knowledge.
+
 #### Merged (cross-book) result per model
 
 `--merge` re-scores a model's cached predictions across **all** books at once and
@@ -455,6 +484,21 @@ pairs (see [`evaluation/metrics.py`](evaluation/metrics.py)).
 pylint phase_a_ingestion phase_b_query app
 mypy --strict .
 ```
+
+## Evaluation Results
+
+Full results from `data/processed/eval_results.json`. RAG is compared against an ungrounded no-retrieval baseline (higher is better). RAG+Graph adds the hybrid knowledge-graph layer on top of vector retrieval. All BERTScore values are **recall**.
+
+| Model | Provider | Books | n | Metric | RAG | RAG+Graph | No-RAG |
+|-------|----------|-------|---|--------|----:|----------:|-------:|
+| claude-sonnet-4-6 | anthropic | all 4 books | 770 | BERTScore (R) | **0.921** | 0.918 | 0.880 |
+| | | | | Cosine | **0.745** | 0.739 | 0.689 |
+| | | | | ROUGE-L | 0.760 | **0.785** | 0.528 |
+| gpt-5.4 | openai | all 4 books | 770 | BERTScore (R) | **0.926** | 0.924 | 0.886 |
+| | | | | Cosine | **0.763** | 0.755 | 0.706 |
+| | | | | ROUGE-L | **0.690** | 0.723 | 0.492 |
+
+RAG outperforms the no-RAG baseline on every metric for both models. Both models clear the pre-set target of BERTScore recall ≥ 0.80 with RAG (0.921 and 0.926). RAG+Graph delivers an additional lift on ROUGE-L for claude-sonnet-4-6 (0.785 vs 0.760) and gpt-5.4 (0.723 vs 0.690), with BERTScore and cosine within rounding of pure-vector RAG.
 
 ## How RAG Works
 

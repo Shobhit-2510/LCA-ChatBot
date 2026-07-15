@@ -36,6 +36,7 @@ import random
 import threading
 import time
 from collections import deque
+from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 import config
@@ -232,6 +233,7 @@ def run(
     books: set[str] | None = None,
     sample: int | None = None,
     seed: int = 42,
+    qa_file: str | None = None,
 ) -> dict:
     """Evaluate RAG vs baseline on QA pairs: answer both, score both, show results.
 
@@ -244,11 +246,19 @@ def run(
     is print-only — it does NOT upsert eval_results.json, because a random subset
     would share the (model, books) key of the real full-coverage row and silently
     overwrite it. New answers are still checkpointed to eval_predictions.jsonl.
-    """
-    if not QA_IN.exists():
-        raise SystemExit(f"Run evaluation.generate_qa first — missing {QA_IN}")
 
-    pairs = [json.loads(l) for l in open(QA_IN, encoding="utf-8")]  # Load all QA pairs
+    qa_file: read pairs from this JSONL instead of the default qa_pairs.jsonl
+    (e.g. the multi-hop subset from generate_multihop_qa). Like sampling, these
+    runs are print-only — an ad-hoc set shouldn't overwrite the canonical rows —
+    but their answers are still cached in eval_predictions.jsonl by (model,
+    question), so re-runs are free.
+    """
+    qa_path = Path(qa_file) if qa_file else QA_IN
+    if not qa_path.exists():
+        hint = "" if qa_file else " — run evaluation.generate_qa first"
+        raise SystemExit(f"Missing QA file {qa_path}{hint}")
+
+    pairs = [json.loads(l) for l in open(qa_path, encoding="utf-8")]  # Load all QA pairs
     if books:  # Keep only pairs tagged with one of the requested book ids
         pairs = [p for p in pairs if p.get("book") in books]
         if not pairs:
@@ -259,7 +269,10 @@ def run(
             )
         print(f"Filtered to {len(pairs)} pairs for book(s) {sorted(books)}")
 
-    if sample is not None:  # Random sample (reproducible) instead of first-N
+    if qa_file:  # Ad-hoc QA file (e.g. multi-hop subset) — score it all, print-only
+        print(f"Loaded {len(pairs)} pairs from {qa_path.name} — "
+              f"print-only, eval_results.json untouched")
+    elif sample is not None:  # Random sample (reproducible) instead of first-N
         total = len(pairs)
         n = min(sample, total)
         pairs = random.Random(seed).sample(pairs, n)
@@ -344,8 +357,9 @@ def run(
     }
 
     _print_table(results)  # Display results
-    if sample is not None:  # Sampled runs are print-only (see run() docstring)
-        print("\n(sampled run — eval_results.json not written; "
+    if sample is not None or qa_file is not None:  # Print-only (see run() docstring)
+        why = "sampled run" if sample is not None else f"ad-hoc file {qa_path.name}"
+        print(f"\n({why} — eval_results.json not written; "
               "it would overwrite the full-coverage row for this model)")
     else:
         _save_results(results)  # Upsert into the shared results list
@@ -399,6 +413,16 @@ def main() -> None:
         "--seed", type=int, default=42, help="random seed for --sample (default 42)"
     )
     ap.add_argument(
+        "--qa-file",
+        metavar="PATH",
+        help=(
+            "score pairs from this JSONL instead of the default qa_pairs.jsonl "
+            "(e.g. data/processed/qa_multihop.jsonl from generate_multihop_qa). "
+            "Print-only; --books is ignored. Answers are still cached by "
+            "(model, question) so re-runs are free."
+        ),
+    )
+    ap.add_argument(
         "--books",
         nargs="+",
         metavar="BOOK_ID",
@@ -446,13 +470,17 @@ def main() -> None:
         config.LLM_PROVIDER = args.provider
     print(f"Evaluating generator: {config.LLM_PROVIDER} / {config.LLM_MODEL}")
 
-    # Validate book ids against the registry so typos fail loudly
+    # Validate book ids against the registry so typos fail loudly. A custom
+    # --qa-file carries its own (possibly non-registry) book tags, so the filter
+    # is skipped for it.
     known = {b["book"] for b in config.BOOKS}
     books = set(args.books) if args.books else None
-    if books and (unknown := books - known):
+    if args.qa_file:
+        books = None
+    elif books and (unknown := books - known):
         raise SystemExit(f"Unknown book id(s): {sorted(unknown)}. Known: {sorted(known)}")
 
-    run(args.limit, books, sample=args.sample, seed=args.seed)  # First-N or random sample
+    run(args.limit, books, sample=args.sample, seed=args.seed, qa_file=args.qa_file)
 
 
 if __name__ == "__main__":
