@@ -302,10 +302,20 @@ python -m evaluation.run_eval --limit 240
 
 `generate_qa` samples book chunks and asks Claude to write self-contained Q&A
 pairs (≈ `num-chunks × pairs-per-chunk` total), appended to
-`data/processed/qa_pairs.jsonl`. `run_eval` then answers each pair with RAG and a
-no-RAG baseline and scores both. Following the paper, **BERTScore and ROUGE-L are
-reported as recall** (paper Eq. 4 and Eq. 7 — the values the paper's 0.85 figure
-uses), alongside cosine similarity.
+`data/processed/qa_pairs.jsonl`. `run_eval` then answers each pair under **three
+conditions** and scores all three:
+
+1. **no-RAG** — the model alone, no context (baseline)
+2. **RAG** — vector retrieval only, knowledge graph off
+3. **RAG+graph** — hybrid GraphRAG: vector retrieval plus graph relationship facts
+
+The same model produces all three so each comparison is isolated: RAG vs no-RAG
+measures retrieval; RAG+graph vs RAG measures the graph's incremental gain.
+Following the paper, **BERTScore and ROUGE-L are reported as recall** (paper Eq. 4
+and Eq. 7 — the values the paper's 0.85 figure uses), alongside cosine similarity.
+Each `eval_predictions.jsonl` record now carries `baseline`, `rag`, and
+`rag_graph`; pairs cached before the graph existed keep their `baseline`/`rag` and
+only the missing `rag_graph` answer is generated on the next run.
 
 **Two shared output files** (everything is tagged inside, not split across
 filenames):

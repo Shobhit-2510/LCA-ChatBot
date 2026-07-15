@@ -91,20 +91,27 @@ def answer(
     history: list | None = None,
     model: str | None = None,
     provider: str | None = None,
+    use_graph: bool | None = None,
 ) -> dict:
     """Answer a question grounded in the retrieved book chunks.
 
     When `model` is given (e.g. from the Streamlit picker), that model answers;
     otherwise the configured default is used. `provider` is inferred from the
     model id when omitted.
+
+    `use_graph` overrides the graph toggle for this call: None → config.USE_GRAPH
+    (default); True/False → force the knowledge graph on/off. The evaluation
+    harness uses this to produce the pure-RAG (False) and RAG+graph (True)
+    answers for its 3-way comparison from a single code path.
     """
     docs = get_retriever().invoke(question)  # Retrieve top-10 MMR chunks
     context = format_context(docs)  # Format chunks with source tags
 
     # Hybrid GraphRAG: link the question to graph entities and prepend a compact
     # "how these concepts connect" block. Falls back silently to pure vector RAG
-    # when the graph is disabled or its artifacts are missing (is_available()).
-    graph_block, graph_facts = graph_store.graph_context(question)
+    # when the graph is disabled (config or use_graph=False) or its artifacts are
+    # missing.
+    graph_block, graph_facts = graph_store.graph_context(question, use_graph=use_graph)
     if graph_block:
         context = f"Knowledge graph (concept relationships):\n{graph_block}\n\n{context}"
 

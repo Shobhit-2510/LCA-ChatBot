@@ -1,15 +1,19 @@
-"""Evaluation runner — grade RAG vs. a no-RAG baseline.
+"""Evaluation runner — grade three conditions: no-RAG vs RAG vs RAG+graph.
 
-For each QA pair: get the RAG answer (retrieval + Claude) and a no-RAG
-baseline answer (Claude alone, no context), then score both against the
-reference with BERTScore / cosine / ROUGE-L. Reproduces the paper's
-headline claim: RAG beats the no-RAG baseline, BERTScore >= 0.80.
+For each QA pair, get three answers from the SAME model so the comparison
+isolates each effect:
+  * no-RAG   — the model alone, no context (baseline)
+  * RAG      — vector retrieval only, knowledge graph OFF
+  * RAG+graph — hybrid GraphRAG: vector retrieval PLUS graph relationship facts
+then score all three against the reference with BERTScore / cosine / ROUGE-L.
+Reproduces the paper's headline claim (RAG beats no-RAG, BERTScore >= 0.80) and
+measures the graph's incremental contribution on top of pure RAG.
 
-Both answers use the SAME model so the comparison isolates the RAG effect.
-That means 2 Opus calls per pair; with a 50 req/min org limit a 240-pair run
-takes ~10 min, so answering is rate-limited AND checkpointed — each pair's
+That means up to 3 LLM calls per pair; with a 45 req/min limiter a 240-pair run
+takes ~15 min, so answering is rate-limited AND checkpointed — each pair's
 answers are appended to eval_predictions.jsonl as they finish, and re-running
-resumes from where it left off instead of recomputing.
+resumes from where it left off. Records cached before the graph existed hold
+baseline+rag; re-running generates only the missing rag_graph answer for them.
 
 Usage:
     python -m evaluation.run_eval --limit 240                       # all books
@@ -89,9 +93,23 @@ def baseline_answer(question: str) -> str:
 
 
 def rag_answer(question: str) -> str:
-    """Answer with retrieval-augmented generation (RAG)."""
+    """Answer with pure vector RAG — retrieval only, knowledge graph OFF."""
     _limiter.acquire()  # Wait for rate limit slot
-    return answer(question)["answer"]  # Use RAG pipeline
+    return answer(question, use_graph=False)["answer"]  # Vector RAG, no graph
+
+
+def rag_graph_answer(question: str) -> str:
+    """Answer with hybrid GraphRAG — vector retrieval PLUS the knowledge graph."""
+    _limiter.acquire()  # Wait for rate limit slot
+    return answer(question, use_graph=True)["answer"]  # Vector RAG + graph facts
+
+
+_CONDITIONS = ("baseline", "rag", "rag_graph")  # no-RAG, vector RAG, RAG+graph
+
+
+def _complete(rec: dict) -> bool:
+    """True if a cached record has an answer for all three conditions."""
+    return all(rec.get(k) for k in _CONDITIONS)
 
 
 def _load_checkpoint(model: str) -> dict[str, dict]:
@@ -187,10 +205,14 @@ def merge_all(only_model: str | None = None) -> list[dict]:
             "provider": recs[0].get("provider"),
             "books": all_books,  # Every book by name (full coverage guaranteed)
             "n": len(recs),
-            "rag": metrics.evaluate([r["rag"] for r in recs], references),
             "no_rag": metrics.evaluate([r["baseline"] for r in recs], references),
+            "rag": metrics.evaluate([r["rag"] for r in recs], references),
             "target_bertscore": config.BERTSCORE_TARGET,
         }
+        # Only score the graph condition if every cached record carries it
+        # (records from pre-graph runs won't, and shouldn't be scored as blanks).
+        if all(r.get("rag_graph") for r in recs):
+            row["rag_graph"] = metrics.evaluate([r["rag_graph"] for r in recs], references)
         _print_table(row)
         _save_results(row)
         out.append(row)
@@ -248,29 +270,42 @@ def run(
 
     model = config.LLM_MODEL
     done = _load_checkpoint(model)  # This model's cached answers, keyed by question
-    todo = [qa for qa in pairs if qa["question"] not in done]  # What's left for this model
+    # A pair is "done" only when all THREE conditions are present. Records cached
+    # before the 3-way change hold baseline+rag but no rag_graph, so they are
+    # re-queued and only the missing rag_graph answer is generated (see below).
+    todo = [qa for qa in pairs if not _complete(done.get(qa["question"], {}))]
     print(
-        f"Evaluating {len(pairs)} QA pairs (RAG vs no-RAG) — "
+        f"Evaluating {len(pairs)} QA pairs (no-RAG vs RAG vs RAG+graph) — "
         f"{len(pairs) - len(todo)} cached, {len(todo)} to answer, {MAX_WORKERS}-way / {RATE_PER_MIN} rpm"
     )
 
     if todo:
         # Warm up singletons on main thread so workers don't race to initialize
         from phase_b_query.retriever import get_retriever
+        from phase_b_query import graph_store
 
         get_retriever().invoke("warmup")  # Initialize Chroma client and embeddings
         get_llm()  # Initialize LLM
+        graph_store.graph_context("warmup", use_graph=True)  # Load graph once, not per-thread
 
         def answer_one(qa) -> dict:
-            """Answer one QA pair with both RAG and baseline (tagged in-record)."""
+            """Answer one QA pair under all three conditions (tagged in-record).
+
+            Reuses any answer already cached for this pair (e.g. baseline+rag from
+            a pre-graph run) and only generates the missing condition(s), so a
+            2/3-cached pair costs just one new LLM call (the RAG+graph answer).
+            """
+            q = qa["question"]
+            prev = done.get(q, {})
             return {
-                "model": config.LLM_MODEL,  # Which generator produced rag+baseline
+                "model": config.LLM_MODEL,  # Which generator produced the answers
                 "provider": config.LLM_PROVIDER,
                 "book": qa.get("book"),  # Which book this pair came from
-                "question": qa["question"],  # Stable key across runs
+                "question": q,  # Stable key across runs
                 "reference": qa["reference"],
-                "rag": rag_answer(qa["question"]),  # RAG answer
-                "baseline": baseline_answer(qa["question"]),  # Baseline answer
+                "baseline": prev.get("baseline") or baseline_answer(q),  # no-RAG
+                "rag": prev.get("rag") or rag_answer(q),  # vector RAG, graph off
+                "rag_graph": prev.get("rag_graph") or rag_graph_answer(q),  # RAG + graph
             }
 
         # Answer all pairs in parallel, appending to the shared file as we go
@@ -288,11 +323,13 @@ def run(
     # Gather this run's predictions (in pair order) and score them
     ordered = [done[qa["question"]] for qa in pairs if qa["question"] in done]
     references = [r["reference"] for r in ordered]  # Ground truth answers
-    rag_preds = [r["rag"] for r in ordered]  # RAG-generated answers
-    base_preds = [r["baseline"] for r in ordered]  # Baseline answers
+    base_preds = [r["baseline"] for r in ordered]  # no-RAG (baseline) answers
+    rag_preds = [r["rag"] for r in ordered]  # vector RAG answers (graph off)
+    rag_graph_preds = [r["rag_graph"] for r in ordered]  # RAG + knowledge graph
 
-    print(f"\nScoring {len(ordered)} pairs (first BERTScore call downloads roberta-large) ...")
-    # Score both RAG and baseline with all three metrics
+    print(f"\nScoring {len(ordered)} pairs × 3 conditions "
+          f"(first BERTScore call downloads roberta-large) ...")
+    # Score all three conditions with all three metrics.
     # Label the row with the actual books scored (names, not "all")
     scored_books = sorted({r.get("book") for r in ordered if r.get("book")})
     results = {
@@ -300,8 +337,9 @@ def run(
         "provider": config.LLM_PROVIDER,
         "books": sorted(books) if books else scored_books,  # Book names in this run
         "n": len(ordered),
-        "rag": metrics.evaluate(rag_preds, references),  # RAG scores
         "no_rag": metrics.evaluate(base_preds, references),  # Baseline scores
+        "rag": metrics.evaluate(rag_preds, references),  # Vector RAG scores
+        "rag_graph": metrics.evaluate(rag_graph_preds, references),  # RAG+graph scores
         "target_bertscore": config.BERTSCORE_TARGET,
     }
 
@@ -316,16 +354,30 @@ def run(
 
 
 def _print_table(r: dict) -> None:
-    """Print metrics comparison table (RAG vs baseline)."""
-    print(f"\n{'metric':<16}{'RAG':>10}{'no-RAG':>10}{'gap':>10}")
-    print("-" * 46)
-    # Show each metric with RAG score, baseline score, and gap
+    """Print the 3-way metrics table: no-RAG vs RAG vs RAG+graph.
+
+    Tolerant of rows without a rag_graph block (e.g. legacy merged rows): the
+    RAG+KG column and its gap are simply omitted for those.
+    """
+    has_kg = "rag_graph" in r
+    header = f"\n{'metric':<18}{'no-RAG':>10}{'RAG':>10}"
+    if has_kg:
+        header += f"{'RAG+KG':>10}{'KG-RAG':>10}"  # last col = graph's gain over pure RAG
+    print(header)
+    print("-" * (len(header) - 1))
     for k in ("bertscore_recall", "cosine", "rouge_l"):
-        gap = r["rag"][k] - r["no_rag"][k]
-        print(f"{k:<16}{r['rag'][k]:>10.3f}{r['no_rag'][k]:>10.3f}{gap:>+10.3f}")
-    # Show if we hit the BERTScore target
-    hit = "PASS" if r["rag"]["bertscore_recall"] >= r["target_bertscore"] else "below"
-    print(f"\nBERTScore target {r['target_bertscore']}: {hit}  (n={r['n']})")
+        line = f"{k:<18}{r['no_rag'][k]:>10.3f}{r['rag'][k]:>10.3f}"
+        if has_kg:
+            line += f"{r['rag_graph'][k]:>10.3f}{r['rag_graph'][k] - r['rag'][k]:>+10.3f}"
+        print(line)
+    # BERTScore target pass/fail for each grounded condition
+    tgt = r["target_bertscore"]
+    conds = [("RAG", "rag")] + ([("RAG+KG", "rag_graph")] if has_kg else [])
+    marks = "   ".join(
+        f"{label} {'PASS' if r[key]['bertscore_recall'] >= tgt else 'below'}"
+        for label, key in conds
+    )
+    print(f"\nBERTScore target {tgt}: {marks}  (n={r['n']})")
 
 
 def main() -> None:

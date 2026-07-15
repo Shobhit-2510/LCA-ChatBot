@@ -12,7 +12,7 @@ Public API:
     link_entities(question) -> list[str]
     neighborhood(nodes, hops=..) -> list[dict]   # {subject, relation, object, citation}
     format_graph_context(facts) -> str
-    graph_context(question) -> (str, list[dict])  # convenience: link+traverse+format
+    graph_context(question, use_graph=None) -> (str, list[dict])  # link+traverse+format
 """
 
 from __future__ import annotations
@@ -31,14 +31,18 @@ _EMB_PATH = config.GRAPH_DIR / "node_embeddings.npz"
 _INDEX_PATH = config.GRAPH_DIR / "node_index.json"
 
 
+def _artifacts_exist() -> bool:
+    """True if all three graph files are on disk (independent of the config toggle)."""
+    return _GRAPH_PATH.exists() and _EMB_PATH.exists() and _INDEX_PATH.exists()
+
+
 def is_available() -> bool:
-    """True only if graph retrieval is enabled AND all artifacts exist."""
-    return (
-        config.USE_GRAPH
-        and _GRAPH_PATH.exists()
-        and _EMB_PATH.exists()
-        and _INDEX_PATH.exists()
-    )
+    """True only if graph retrieval is enabled (config) AND all artifacts exist.
+
+    This is the DEFAULT policy. Callers that want to force the graph on or off
+    for one call (e.g. the 3-way evaluation) pass `use_graph` to graph_context.
+    """
+    return config.USE_GRAPH and _artifacts_exist()
 
 
 @lru_cache(maxsize=1)
@@ -58,8 +62,11 @@ def link_entities(question: str) -> list[str]:
     Embeds the question with the same BGE model used to embed node names and
     keeps nodes whose cosine similarity clears config.GRAPH_LINK_THRESHOLD, up
     to config.GRAPH_MAX_ENTITIES. (BGE vectors are L2-normalized ⇒ cosine=dot.)
+
+    Gates only on the artifacts existing — the config/per-call toggle is applied
+    upstream in graph_context, so this stays reusable when the graph is forced on.
     """
-    if not is_available():
+    if not _artifacts_exist():
         return []
     _, names, embs = _load()
     if embs.shape[0] == 0:
@@ -77,7 +84,7 @@ def neighborhood(nodes: list[str], hops: int | None = None) -> list[dict]:
     edge weight (confidence), and caps the result at config.GRAPH_MAX_FACTS.
     Each fact: {subject, relation, object, citation, weight}.
     """
-    if not is_available() or not nodes:
+    if not _artifacts_exist() or not nodes:
         return []
     hops = config.GRAPH_HOPS if hops is None else hops
     graph, _, _ = _load()
@@ -133,9 +140,16 @@ def format_graph_context(facts: list[dict]) -> str:
     return "\n".join(lines)
 
 
-def graph_context(question: str) -> tuple[str, list[dict]]:
-    """Convenience: link → traverse → format. Returns (context_block, facts)."""
-    if not is_available():
+def graph_context(question: str, use_graph: bool | None = None) -> tuple[str, list[dict]]:
+    """Convenience: link → traverse → format. Returns (context_block, facts).
+
+    use_graph overrides the config toggle for THIS call: None → use
+    config.USE_GRAPH (default); True/False → force graph on/off (used by the
+    3-way evaluation to produce RAG and RAG+graph answers from one code path).
+    Either way the graph artifacts must exist, or ("", []) is returned.
+    """
+    enabled = config.USE_GRAPH if use_graph is None else use_graph
+    if not enabled or not _artifacts_exist():
         return "", []
     nodes = link_entities(question)
     facts = neighborhood(nodes)
