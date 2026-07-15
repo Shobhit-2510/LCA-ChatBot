@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import random
 import threading
 import time
 from collections import deque
@@ -204,12 +205,23 @@ def merge_all(only_model: str | None = None) -> list[dict]:
     return out
 
 
-def run(limit: int, books: set[str] | None = None) -> dict:
+def run(
+    limit: int,
+    books: set[str] | None = None,
+    sample: int | None = None,
+    seed: int = 42,
+) -> dict:
     """Evaluate RAG vs baseline on QA pairs: answer both, score both, show results.
 
     books: if given, only score pairs whose `book` id is in this set (see
     config.BOOKS). All runs share one predictions file and one results file;
     records are tagged by model/book so they never collide.
+
+    sample: if given, randomly draw this many pairs (after the `books` filter)
+    instead of taking the first `limit`. Reproducible via `seed`. A sampled run
+    is print-only — it does NOT upsert eval_results.json, because a random subset
+    would share the (model, books) key of the real full-coverage row and silently
+    overwrite it. New answers are still checkpointed to eval_predictions.jsonl.
     """
     if not QA_IN.exists():
         raise SystemExit(f"Run evaluation.generate_qa first — missing {QA_IN}")
@@ -224,7 +236,15 @@ def run(limit: int, books: set[str] | None = None) -> dict:
                 f"--books {' '.join(sorted(books))}"
             )
         print(f"Filtered to {len(pairs)} pairs for book(s) {sorted(books)}")
-    pairs = pairs[:limit]  # Apply limit after filtering
+
+    if sample is not None:  # Random sample (reproducible) instead of first-N
+        total = len(pairs)
+        n = min(sample, total)
+        pairs = random.Random(seed).sample(pairs, n)
+        print(f"Randomly sampled {n} of {total} pairs (seed={seed}) — "
+              f"print-only, eval_results.json untouched")
+    else:
+        pairs = pairs[:limit]  # Apply limit after filtering
 
     model = config.LLM_MODEL
     done = _load_checkpoint(model)  # This model's cached answers, keyed by question
@@ -286,8 +306,12 @@ def run(limit: int, books: set[str] | None = None) -> dict:
     }
 
     _print_table(results)  # Display results
-    _save_results(results)  # Upsert into the shared results list
-    print(f"\nSaved -> {RESULTS_OUT}  (model={results['model']}, books={results['books']})")
+    if sample is not None:  # Sampled runs are print-only (see run() docstring)
+        print("\n(sampled run — eval_results.json not written; "
+              "it would overwrite the full-coverage row for this model)")
+    else:
+        _save_results(results)  # Upsert into the shared results list
+        print(f"\nSaved -> {RESULTS_OUT}  (model={results['model']}, books={results['books']})")
     return results
 
 
@@ -307,7 +331,21 @@ def _print_table(r: dict) -> None:
 def main() -> None:
     """CLI entry point for evaluation runner."""
     ap = argparse.ArgumentParser(description="Run RAG vs no-RAG evaluation")
-    ap.add_argument("--limit", type=int, default=240, help="QA pairs to score")
+    ap.add_argument("--limit", type=int, default=240, help="QA pairs to score (first N)")
+    ap.add_argument(
+        "--sample",
+        type=int,
+        metavar="N",
+        help=(
+            "randomly sample N pairs (after the --books filter) instead of the "
+            "first --limit. Reproducible via --seed. Print-only: does not write "
+            "eval_results.json (a subset would overwrite the full-coverage row). "
+            "Example: --sample 50 scores a random 50 of the 770 pairs."
+        ),
+    )
+    ap.add_argument(
+        "--seed", type=int, default=42, help="random seed for --sample (default 42)"
+    )
     ap.add_argument(
         "--books",
         nargs="+",
@@ -362,7 +400,7 @@ def main() -> None:
     if books and (unknown := books - known):
         raise SystemExit(f"Unknown book id(s): {sorted(unknown)}. Known: {sorted(known)}")
 
-    run(args.limit, books)  # Run evaluation on specified number of pairs
+    run(args.limit, books, sample=args.sample, seed=args.seed)  # First-N or random sample
 
 
 if __name__ == "__main__":

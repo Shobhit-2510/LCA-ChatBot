@@ -22,6 +22,7 @@ Key capabilities:
 - Conversation history for contextual follow-up questions
 - RAG pipeline combining retrieval and generation
 - MMR (Maximum Marginal Relevance) for diverse, relevant results
+- Hybrid GraphRAG: a knowledge graph of LCA concepts augments vector retrieval
 
 ## Architecture
 
@@ -52,6 +53,11 @@ User Question
 ```
 
 Runs for each user query. Responses include citations.
+
+A one-time offline **Phase A2** builds a knowledge graph from the same chunks,
+which Phase B fuses into retrieval (hybrid GraphRAG — see the dedicated section
+below). It is bypassable via `USE_GRAPH`, so the chatbot degrades cleanly to
+pure-vector RAG when the graph is off or absent.
 
 ## Requirements
 
@@ -209,9 +215,14 @@ LCA-ChatBot/
 │   ├── clean.py                Text cleaning
 │   ├── chunk.py                Text segmentation
 │   └── embed.py                Embedding model setup
+├── phase_a2_graph/             Offline knowledge-graph build (GraphRAG)
+│   ├── ontology.py             Closed node/relation vocabulary + aliases
+│   ├── extract_graph.py        LLM triple extraction per chunk
+│   └── build_graph.py          Canonicalize + assemble networkx graph
 ├── phase_b_query/              Online query pipeline
-│   ├── rag_pipeline.py         Main orchestrator
+│   ├── rag_pipeline.py         Main orchestrator (vector + graph fusion)
 │   ├── retriever.py            Vector search
+│   ├── graph_store.py          Graph link + traverse + format
 │   ├── prompt.py               Prompt template
 │   └── llm.py                  LLM setup
 ├── app/                        User interface
@@ -224,6 +235,7 @@ LCA-ChatBot/
 │   ├── raw/                    Input data
 │   └── processed/              Output artifacts
 ├── chroma_db/                  Vector database (generated, shipped via Git LFS)
+├── graph/                      Knowledge-graph artifacts (pkl + node embeddings)
 ├── config.py                   Global configuration
 ├── requirements.txt            Dependencies
 ├── Dockerfile                  Hugging Face Spaces (Docker SDK) image
@@ -248,6 +260,13 @@ Edit `config.py` to customize system behavior:
 | LLM_MODEL | claude-opus-4-8 | Claude model version |
 | LLM_MAX_TOKENS | 1024 | Maximum answer length |
 | SEARCH_TYPE | mmr | Search strategy (Maximum Marginal Relevance) |
+| USE_GRAPH | True | Master on/off switch for hybrid graph retrieval |
+| GRAPH_EXTRACT_MODEL | claude-haiku-4-5 | Cheap model for bulk offline triple extraction |
+| GRAPH_MERGE_THRESHOLD | 0.92 | Offline: cosine above which two node names are one entity |
+| GRAPH_LINK_THRESHOLD | 0.55 | Online: min cosine to link a question to a graph node |
+| GRAPH_HOPS | 1 | Traversal depth from each linked entity |
+| GRAPH_MAX_ENTITIES | 5 | Max question entities linked into the graph |
+| GRAPH_MAX_FACTS | 30 | Max relationship facts injected into the prompt |
 
 ## Development
 
@@ -345,6 +364,30 @@ Only pairs that carry a matching `book` id are selectable. If a requested book h
 no pairs yet, `run_eval` stops and points you at `generate_qa --books`. Omit
 `--books` to score across all pairs.
 
+#### Evaluate a random sample
+
+`--limit N` always takes the **first** N pairs (deterministic but book-skewed —
+the first pairs are all `hauschild`). To score a **random** subset instead, use
+`--sample N`, which draws N pairs at random *after* any `--books` filter:
+
+```bash
+python -m evaluation.run_eval --sample 50            # random 50 of the 770 pairs
+python -m evaluation.run_eval --sample 50 --seed 7   # a different reproducible draw
+python -m evaluation.run_eval --sample 50 --books hauschild   # random 50 from one book
+```
+
+The draw is reproducible: `--seed` (default `42`) fixes which pairs are picked, so
+repeat runs grade the same sample; change the seed for a fresh draw. As with every
+run, answers are resumed from cache by `(model, question)`, so sampling a
+fully-cached model (e.g. `gpt-5.4`) makes **no LLM calls** — it just re-scores.
+
+A sampled run is **print-only**: it does *not* upsert `eval_results.json`. This is
+deliberate — a random subset shares the `(model, books)` key of the model's real
+full-coverage row, so saving it would silently overwrite the canonical 770-pair
+numbers. (New answers are still checkpointed to `eval_predictions.jsonl`, which is
+keyed by `question` and safe to append to.) Use `--sample` for a quick spot-check;
+use `--limit`/`--books` (which do save) for the numbers of record.
+
 #### Merged (cross-book) result per model
 
 `--merge` re-scores a model's cached predictions across **all** books at once and
@@ -412,6 +455,69 @@ Retrieval-Augmented Generation combines three steps:
 3. Generation: LLM reads context and generates an informed response
 
 This approach constrains answers to the source material, reducing hallucinations and providing verifiable citations.
+
+## Knowledge Graph (Hybrid GraphRAG)
+
+On top of pure vector RAG, the chatbot layers a **knowledge graph** of LCA
+concepts and their relationships. Vector search retrieves *passages that resemble
+the question*; a graph encodes *how concepts connect* (`ReCiPe —covers→ Global
+Warming`, `CO₂ —contributes_to→ Global Warming`), which helps relational,
+multi-hop questions whose answer is spread across chunks that individually don't
+match the query. The two retrievers run together and the graph facts are
+**prepended** to the vector context — a strict augmentation, never a replacement.
+
+The whole path is gated by `USE_GRAPH` in [config.py](config.py). When it's off,
+or the graph artifacts under `graph/` are missing, the system falls back silently
+to pure-vector RAG (`graph_store.is_available()` → `False`), so it can never
+regress below the baseline.
+
+### Phase A2 — building the graph (offline, one-time)
+
+Built from the **same** `data/processed/chunks.jsonl` that Phase A embeds, in
+[phase_a2_graph/](phase_a2_graph/):
+
+1. **Closed ontology** ([ontology.py](phase_a2_graph/ontology.py)) — 10 LCA node
+   types (`LifeCycleStage`, `ImpactCategory`, `LCIAMethod`, `Flow`, …) and 10
+   relation types (`part_of`, `emits`, `contributes_to`, `covers`, …), plus a
+   hand-seeded alias map. The closed vocabulary stops the extractor inventing
+   inconsistent labels ("GWP" vs "Global Warming Potential") that fragment the graph.
+2. **Triple extraction** ([extract_graph.py](phase_a2_graph/extract_graph.py)) —
+   each chunk is sent to **Claude Haiku** (cheap, pinned via `GRAPH_EXTRACT_MODEL`)
+   with a JSON prompt that returns only on-ontology `{subject, relation, object}`
+   triples grounded in that chunk. Parsing and validation are defensive; anything
+   malformed or off-ontology is dropped, and errors never abort the run.
+3. **Canonicalization + assembly** ([build_graph.py](phase_a2_graph/build_graph.py)) —
+   apply the alias map, then merge near-duplicate names by **BGE embedding cosine
+   ≥ `GRAPH_MERGE_THRESHOLD` (0.92)** so "system boundaries" == "system boundary".
+   The result is a `networkx.MultiDiGraph`: nodes carry a type, an occurrence
+   `count`, and provenance citations; edges carry a `weight` (how often the fact
+   was asserted → confidence) and citations. Extraction is checkpointed to
+   `data/processed/graph_triples.jsonl`, so `--resume` continues after any stop.
+
+Three artifacts are persisted to `graph/` (committed like `chroma_db/`):
+`lca_graph.pkl`, `node_embeddings.npz`, `node_index.json`. The current graph holds
+**~18.3k nodes and ~36k edges** over the four books.
+
+```bash
+python -m phase_a2_graph.build_graph                 # full corpus
+python -m phase_a2_graph.build_graph --resume        # continue after a stop
+python -m phase_a2_graph.build_graph --graph-only    # rebuild from checkpoint, no LLM calls
+```
+
+### Phase B — using the graph (per question)
+
+In [phase_b_query/graph_store.py](phase_b_query/graph_store.py),
+`rag_pipeline.answer()`:
+
+1. **Links** the question to graph nodes — embed it with the same BGE model, keep
+   nodes with cosine ≥ `GRAPH_LINK_THRESHOLD` (0.55), up to `GRAPH_MAX_ENTITIES` (5).
+2. **Traverses** their neighborhood — BFS out to `GRAPH_HOPS` (1) in both
+   directions, rank incident facts by edge weight, cap at `GRAPH_MAX_FACTS` (30).
+3. **Formats** the facts as compact one-liners and prepends them to the retrieved
+   chunks before the LLM call.
+
+The answer returns the `graph_facts` it used, shown in the chat under a
+collapsible **"🕸️ Knowledge graph (N connections)"** expander.
 
 ## Limitations
 
