@@ -530,11 +530,40 @@ regress below the baseline.
 Built from the **same** `data/processed/chunks.jsonl` that Phase A embeds, in
 [phase_a2_graph/](phase_a2_graph/):
 
-1. **Closed ontology** ([ontology.py](phase_a2_graph/ontology.py)) — 10 LCA node
-   types (`LifeCycleStage`, `ImpactCategory`, `LCIAMethod`, `Flow`, …) and 10
-   relation types (`part_of`, `emits`, `contributes_to`, `covers`, …), plus a
-   hand-seeded alias map. The closed vocabulary stops the extractor inventing
-   inconsistent labels ("GWP" vs "Global Warming Potential") that fragment the graph.
+1. **Closed ontology** ([ontology.py](phase_a2_graph/ontology.py)) — a small,
+   fixed LCA vocabulary the extractor MUST draw from. The closed set stops the
+   extractor inventing inconsistent labels ("GWP" vs "Global Warming Potential")
+   that fragment the graph. Alongside it is a hand-seeded alias map.
+
+   **10 node types:**
+
+   | Type | Covers |
+   |------|--------|
+   | `MethodologyPhase` | Goal Definition, Scope, LCI, LCIA, Interpretation |
+   | `LifeCycleStage` | Raw Material Acquisition, Production, Use, End of Life |
+   | `ImpactCategory` | Global Warming, Acidification, Eutrophication, … |
+   | `LCIAMethod` | ReCiPe, CML, TRACI, ILCD, … |
+   | `Concept` | functional unit, system boundary, allocation, cut-off |
+   | `Material` | steel, concrete, biofuel, … |
+   | `Process` | manufacturing, transport, incineration, … |
+   | `Flow` | CO₂, CH₄, energy, water (emissions / resource flows) |
+   | `Standard` | ISO 14040, ISO 14044, ISO 14067 |
+   | `Sector` | buildings, food, electromobility, … |
+
+   **10 relation types:**
+
+   | Relation | Example |
+   |----------|---------|
+   | `part_of` | Production `part_of` Life Cycle |
+   | `precedes` | Raw Material Acquisition `precedes` Production |
+   | `emits` | Process `emits` Flow (CO₂) |
+   | `consumes` | Process `consumes` Material / energy |
+   | `contributes_to` | CO₂ `contributes_to` Global Warming |
+   | `measured_by` | ImpactCategory `measured_by` characterization factor / GWP |
+   | `covers` | LCIAMethod `covers` ImpactCategory |
+   | `defined_in` | Concept / stage `defined_in` Standard (ISO 14044) |
+   | `has_property` | generic attribute link |
+   | `related_to` | fallback association when no specific relation fits |
 2. **Triple extraction** ([extract_graph.py](phase_a2_graph/extract_graph.py)) —
    each chunk is sent to **Claude Haiku** (cheap, pinned via `GRAPH_EXTRACT_MODEL`)
    with a JSON prompt that returns only on-ontology `{subject, relation, object}`

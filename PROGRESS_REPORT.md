@@ -196,8 +196,16 @@ chunks that individually don't match the query.
 
 **Offline build (Phase A2).** From the *same* 8,911 chunks, a cheap model (Claude
 Haiku) extracts typed `(subject, relation, object)` triples, constrained to a
-**closed LCA ontology** (10 node types, 10 relation types) so the model can't
-invent inconsistent labels. Entity names are canonicalized — a hand-seeded alias
+**closed LCA ontology** so the model can't invent inconsistent labels. The
+vocabulary is:
+
+- **10 node types** — `MethodologyPhase`, `LifeCycleStage`, `ImpactCategory`,
+  `LCIAMethod`, `Concept`, `Material`, `Process`, `Flow`, `Standard`, `Sector`.
+- **10 relation types** — `part_of`, `precedes`, `emits`, `consumes`,
+  `contributes_to`, `measured_by`, `covers`, `defined_in`, `has_property`,
+  `related_to`.
+
+Entity names are canonicalized — a hand-seeded alias
 map plus an **embedding-similarity merge** (BGE cosine ≥ 0.92) collapses
 near-duplicate surface forms ("system boundaries" = "system boundary"). The
 result is a `networkx` directed multigraph whose nodes carry a type, frequency,

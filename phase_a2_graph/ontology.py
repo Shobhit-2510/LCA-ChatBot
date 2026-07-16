@@ -22,11 +22,11 @@ Public API:
     canonical_alias(name) -> str | None
 """
 
-from __future__ import annotations
+from __future__ import annotations  # allow "str | None" style type hints on older Pythons
 
 # Entity categories. Keep this list short and LCA-specific: a small closed set
 # gives the LLM less room to drift and keeps the graph interpretable.
-NODE_TYPES = [
+NODE_TYPES = [  # the only entity types the extractor is allowed to use
     "MethodologyPhase",   # Goal Definition, Scope, LCI, LCIA, Interpretation
     "LifeCycleStage",     # Raw Material Acquisition, Production, Use, End of Life
     "ImpactCategory",     # Global Warming, Acidification, Eutrophication, ...
@@ -40,7 +40,7 @@ NODE_TYPES = [
 ]
 
 # Directed relationship labels. Every extracted edge MUST use one of these.
-RELATION_TYPES = [
+RELATION_TYPES = [  # the only edge labels the extractor is allowed to use
     "part_of",         # Production part_of Life Cycle; Goal part_of LCA
     "precedes",        # Raw Material Acquisition precedes Production
     "emits",           # Process emits Flow (CO2)
@@ -56,7 +56,7 @@ RELATION_TYPES = [
 # Seeded synonyms → canonical surface form. Keys are lowercased; the value is
 # the display name used for the node. The embedding merge in build_graph.py
 # catches near-duplicates this table does not list.
-_RAW_ALIASES = {
+_RAW_ALIASES = {  # maps: canonical display name -> list of surface forms that mean it
     "Life Cycle Assessment": ["lca", "life cycle assessment", "life-cycle assessment", "lca methodology"],
     "Life Cycle Costing": ["lcc", "life cycle costing"],
     "Social Life Cycle Assessment": ["s-lca", "social lca", "social life cycle assessment"],
@@ -81,13 +81,12 @@ _RAW_ALIASES = {
 }
 
 # Flatten to {lowercased alias: canonical} for O(1) lookup.
-ALIASES: dict[str, str] = {
-    alias.lower(): canonical
-    for canonical, aliases in _RAW_ALIASES.items()
-    for alias in aliases
-}
+ALIASES: dict[str, str] = {}  # the reverse index: alias -> canonical name
+for canonical, aliases in _RAW_ALIASES.items():  # walk each canonical name and its alias list
+    for alias in aliases:                        # walk each alias in that list
+        ALIASES[alias.lower()] = canonical        # store lowercased alias -> canonical name
 
 
 def canonical_alias(name: str) -> str | None:
     """Return the canonical name for a known synonym, else None."""
-    return ALIASES.get(name.strip().lower())
+    return ALIASES.get(name.strip().lower())  # trim + lowercase, then look up; None if unknown
