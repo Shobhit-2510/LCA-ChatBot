@@ -23,6 +23,8 @@ Key capabilities:
 - RAG pipeline combining retrieval and generation
 - MMR (Maximum Marginal Relevance) for diverse, relevant results
 - Hybrid GraphRAG: a knowledge graph of LCA concepts augments vector retrieval
+- Runtime **Retrieval-mode toggle** (RAG only vs RAG + Knowledge graph) on both
+  the chat and Report Generator pages
 
 ## Architecture
 
@@ -126,6 +128,13 @@ Type questions naturally in the chat interface. Examples:
 
 Each answer includes source citations in the format "Chapter Name, p.XX".
 
+**Retrieval mode.** The sidebar has a **Retrieval mode** radio to switch between
+**RAG only** (pure vector retrieval) and **RAG + Knowledge graph** (vector
+retrieval plus LCA graph relationship facts). It defaults to `config.USE_GRAPH`
+and only appears when the graph artifacts under `graph/` exist; when the graph is
+off, the answer is pure-vector RAG and no graph expander is shown. The same
+toggle is available on the Report Generator page.
+
 ## Report Generator (PDF → fixed-template carbon footprint report)
 
 The app is multipage. Besides the chat, a **Report Generator** page (sidebar
@@ -135,17 +144,24 @@ fixed ISO 14067:2018 template (Appendix D).
 
 How it works:
 
-1. Upload a PDF (an LCA study or article) and pick a model.
+1. Upload a PDF (an LCA study or article), pick a model, and choose a
+   **Retrieval mode** (RAG only vs RAG + Knowledge graph — same sidebar toggle
+   as the chat page).
 2. The PDF is extracted, cleaned, and chunked with the same Phase A pipeline,
    then embedded into an **ephemeral, in-memory vector store** (it never enters
    `chroma_db/`).
 3. A set of per-section retrieval queries (functional unit, system boundary,
    data sources, carbon footprint by life cycle stage, etc.) pull the most
    relevant passages via MMR.
-4. A single LLM call fills the fixed template from those passages, marking any
+4. If **RAG + Knowledge graph** is selected, the LCA concept relationships linked
+   from those section queries are prepended to the study context as an extra
+   grounding block (the graph is built from the reference library, so it supplies
+   canonical LCA domain structure, not facts from the uploaded PDF). The graph
+   connections used are shown in a **"🕸️ Knowledge graph"** expander.
+5. A single LLM call fills the fixed template from those passages, marking any
    field the study doesn't cover as **`[Information not provided]`** rather than
    inventing it.
-5. The report renders as Markdown with **download buttons for both `.md` and
+6. The report renders as Markdown with **download buttons for both `.md` and
    `.docx`** (the Word file is built from the Markdown by
    [phase_c_report/docx_export.py](phase_c_report/docx_export.py)); if the study
    contains per-stage carbon numbers, a pie chart of the stage shares is shown.
@@ -601,6 +617,16 @@ In [phase_b_query/graph_store.py](phase_b_query/graph_store.py),
 
 The answer returns the `graph_facts` it used, shown in the chat under a
 collapsible **"🕸️ Knowledge graph (N connections)"** expander.
+
+**Per-call toggle (UI + code).** `answer(..., use_graph=None|True|False)` and
+`generate_report(..., use_graph=...)` override the graph for a single call:
+`None` follows `config.USE_GRAPH`, `True`/`False` force it on/off. The **Retrieval
+mode** radio on both the chat and Report Generator pages drives this override, so
+users can compare RAG vs RAG+graph live without restarting. The radio is shown
+only when `graph_store.has_artifacts()` is true (the graph was built); otherwise
+both pages run pure-vector RAG. The report path uses
+`graph_store.graph_context_multi(SECTION_QUERIES, ...)`, which pools the entities
+linked by every section query into one traversal.
 
 ## Limitations
 

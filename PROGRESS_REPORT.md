@@ -218,9 +218,21 @@ graph nodes, and their neighborhood is traversed; the resulting relationship
 facts (ranked by confidence) are prepended to the retrieved passages before the
 LLM answers. The facts used are surfaced in the chat UI for transparency.
 
-**Safe by design.** The entire path is behind a single `USE_GRAPH` switch and
-degrades silently to pure-vector RAG when off or when the artifacts are absent —
-so the enhancement can only help, never regress the validated baseline.
+**Runtime toggle (both pages).** Beyond the global `USE_GRAPH` config default,
+each answer call takes a per-call `use_graph` override, exposed as a **Retrieval
+mode** radio ("RAG only" vs "RAG + Knowledge graph") in the sidebar of *both* the
+chat page and the Report Generator page. This lets a user compare pure-vector RAG
+against hybrid GraphRAG live, without restarting the app. The radio appears only
+when the graph artifacts exist (`graph_store.has_artifacts()`); otherwise both
+pages run pure-vector RAG. The report path pools the entities linked by all of its
+per-section retrieval queries into a single graph traversal
+(`graph_context_multi`), so the report is grounded with canonical LCA concept
+relationships in addition to the uploaded study's passages.
+
+**Safe by design.** The entire path is behind the `USE_GRAPH` switch (and the
+per-call `use_graph` override) and degrades silently to pure-vector RAG when off
+or when the artifacts are absent — so the enhancement can only help, never regress
+the validated baseline.
 
 **Evaluation of the graph's contribution.** The evaluator was extended to a
 **3-way comparison** — no-RAG vs RAG (vector only) vs RAG+graph — by making the
