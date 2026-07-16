@@ -45,6 +45,16 @@ def is_available() -> bool:
     return config.USE_GRAPH and _artifacts_exist()
 
 
+def has_artifacts() -> bool:
+    """True if the graph files exist, regardless of the config.USE_GRAPH toggle.
+
+    The UI uses this to decide whether offering a "RAG vs RAG+graph" choice is
+    meaningful: the user can force the graph on for a call even when USE_GRAPH
+    defaults it off, but only if the graph was actually built.
+    """
+    return _artifacts_exist()
+
+
 @lru_cache(maxsize=1)
 def _load():
     """Load (graph, node_names, node_embeddings) once, cached."""
@@ -153,4 +163,29 @@ def graph_context(question: str, use_graph: bool | None = None) -> tuple[str, li
         return "", []
     nodes = link_entities(question)
     facts = neighborhood(nodes)
+    return format_graph_context(facts), facts
+
+
+def graph_context_multi(
+    queries: list[str], use_graph: bool | None = None
+) -> tuple[str, list[dict]]:
+    """Like graph_context, but link across SEVERAL queries and merge the facts.
+
+    Used by the report generator, whose retrieval is driven by a list of
+    per-section queries (template.SECTION_QUERIES) rather than one question. The
+    entities linked by every query are pooled, their shared neighborhood is
+    traversed once, and the facts are ranked/capped by neighborhood(). Returns
+    ("", []) when the graph is disabled or its artifacts are missing.
+    """
+    enabled = config.USE_GRAPH if use_graph is None else use_graph
+    if not enabled or not _artifacts_exist():
+        return "", []
+    seed: list[str] = []
+    seen: set = set()
+    for q in queries:
+        for name in link_entities(q):  # pool entities linked by each section query
+            if name not in seen:
+                seen.add(name)
+                seed.append(name)
+    facts = neighborhood(seed)  # one traversal over the pooled seeds (ranked + capped)
     return format_graph_context(facts), facts

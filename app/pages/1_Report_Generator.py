@@ -31,6 +31,7 @@ import streamlit as st
 import config
 from phase_c_report.report_pipeline import generate_report
 from phase_c_report.docx_export import markdown_to_docx
+from phase_b_query import graph_store
 
 _DOCX_MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 
@@ -49,6 +50,19 @@ with st.sidebar:
     )
     model = st.selectbox("Report model", config.CHAT_MODELS, index=default_idx)
 
+    # Retrieval-mode toggle: pure vector RAG vs hybrid RAG + knowledge graph.
+    # Only shown when the graph was actually built (same pattern as the chat page).
+    use_graph = config.USE_GRAPH
+    if graph_store.has_artifacts():
+        mode = st.radio(
+            "Retrieval mode",
+            ["RAG + Knowledge graph", "RAG only"],
+            index=0 if config.USE_GRAPH else 1,
+            help="Add LCA knowledge-graph relationships to the study context, or "
+                 "use vector retrieval alone.",
+        )
+        use_graph = mode == "RAG + Knowledge graph"
+
 
 def render_sources(sources: list[dict]) -> None:
     """Show the study passages the report was grounded in."""
@@ -58,6 +72,17 @@ def render_sources(sources: list[dict]) -> None:
         for s in sources:
             page = s.get("book_page") or s.get("pdf_page")
             st.markdown(f"- **{s.get('chapter', 'Unknown')}** — p.{page}")
+
+
+def render_graph_facts(facts: list[dict]) -> None:
+    """Show the knowledge-graph relationships used, in a collapsible section."""
+    if not facts:
+        return
+    with st.expander(f"🕸️ Knowledge graph ({len(facts)} connections)"):
+        for f in facts:
+            rel = f.get("relation", "related_to").replace("_", " ")
+            cite = f" _( {f['citation']} )_" if f.get("citation") else ""
+            st.markdown(f"- **{f['subject']}** —{rel}→ **{f['object']}**{cite}")
 
 
 def render_pie(stage_data: list[dict]) -> None:
@@ -79,7 +104,8 @@ if uploaded is not None and st.button("Generate report", type="primary"):
     with st.spinner(f"Reading the study and writing the report… ({model})"):
         try:
             result = generate_report(
-                uploaded.getvalue(), filename=uploaded.name, model=model
+                uploaded.getvalue(), filename=uploaded.name, model=model,
+                use_graph=use_graph,
             )
         except Exception as exc:  # Surface extraction/LLM errors to the user
             st.error(f"Could not generate the report: {exc}")
@@ -120,6 +146,7 @@ if report:
             mime=_DOCX_MIME,
         )
 
+    render_graph_facts(report.get("graph_facts", []))  # Graph connections used, if any
     render_sources(report["sources"])
 
     st.info(

@@ -15,8 +15,9 @@ table is filled only from numbers the study actually contains; everything else
 is marked with template.GAP_SENTINEL.
 
 Public API:
-    generate_report(pdf, filename=..., model=..., provider=...) -> dict
-        {"markdown": str, "stage_data": list[dict] | None, "sources": list[dict]}
+    generate_report(pdf, filename=..., model=..., provider=..., use_graph=...) -> dict
+        {"markdown": str, "stage_data": list[dict] | None,
+         "sources": list[dict], "graph_facts": list[dict]}
 """
 
 from __future__ import annotations
@@ -37,6 +38,7 @@ from phase_a_ingestion.chunk import chunk_pages
 from phase_a_ingestion.embed import get_embeddings
 from phase_b_query.rag_pipeline import format_context, _text
 from phase_b_query.llm import build_llm, infer_provider
+from phase_b_query import graph_store
 from phase_c_report.tables import extract_tables
 from phase_c_report.template import TEMPLATE, SECTION_QUERIES, GAP_SENTINEL
 from phase_c_report.prompt import PROMPT
@@ -162,6 +164,7 @@ def generate_report(
     filename: str = "uploaded_study.pdf",
     model: str | None = None,
     provider: str | None = None,
+    use_graph: bool | None = None,
 ) -> dict:
     """Generate a fixed-template carbon-footprint report from an uploaded PDF.
 
@@ -169,6 +172,11 @@ def generate_report(
     (e.g. from the Streamlit picker) that model writes the report; otherwise
     the configured default is used. `provider` is inferred from the model id
     when omitted.
+
+    `use_graph` overrides the graph toggle for this call: None → config.USE_GRAPH
+    (default); True/False → force the LCA knowledge graph on/off. When on, the
+    canonical concept relationships linked from the report's section queries are
+    prepended to the retrieved study context to steer the template filling.
     """
     # Resolve bytes -> a temp file path (extract() needs a path on disk).
     tmp_path: Path | None = None
@@ -192,6 +200,15 @@ def generate_report(
         retrieved = _retrieve(store, docs)
         context = format_context(retrieved)  # Source-tagged context block
 
+        # Hybrid GraphRAG: prepend canonical LCA concept relationships linked
+        # from the section queries. Falls back silently to pure vector RAG when
+        # the graph is disabled (config/use_graph) or its artifacts are missing.
+        graph_block, graph_facts = graph_store.graph_context_multi(
+            SECTION_QUERIES, use_graph=use_graph
+        )
+        if graph_block:
+            context = f"Knowledge graph (concept relationships):\n{graph_block}\n\n{context}"
+
         messages = PROMPT.format_messages(
             template=TEMPLATE, gap=GAP_SENTINEL, context=context
         )
@@ -206,6 +223,7 @@ def generate_report(
             "markdown": markdown,
             "stage_data": stage_data,
             "sources": _sources(retrieved),
+            "graph_facts": graph_facts,  # graph relationships used (for UI display)
         }
     finally:
         if tmp_path is not None:  # Clean up the temp file we created

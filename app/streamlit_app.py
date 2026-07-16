@@ -23,6 +23,7 @@ from langchain_core.messages import AIMessage, HumanMessage
 
 import config
 from phase_b_query.rag_pipeline import answer
+from phase_b_query import graph_store
 
 # Configure page metadata
 st.set_page_config(page_title="Chat-LCA", page_icon="🤖")
@@ -37,6 +38,21 @@ with st.sidebar:
         if config.LLM_MODEL in config.CHAT_MODELS else 0
     )
     model = st.selectbox("Chat model", config.CHAT_MODELS, index=default_idx)
+
+    # Retrieval-mode toggle: pure vector RAG vs hybrid RAG + knowledge graph.
+    # Only shown when the graph was actually built; otherwise there is nothing
+    # to toggle and the chatbot is pure-vector RAG regardless.
+    use_graph = config.USE_GRAPH
+    if graph_store.has_artifacts():
+        mode = st.radio(
+            "Retrieval mode",
+            ["RAG + Knowledge graph", "RAG only"],
+            index=0 if config.USE_GRAPH else 1,
+            help="Add LCA knowledge-graph relationships to vector retrieval, or "
+                 "use vector retrieval alone.",
+        )
+        use_graph = mode == "RAG + Knowledge graph"
+
     # Link to the second page where users turn an uploaded LCA study into a
     # fixed-template carbon footprint report (Streamlit renders nav buttons for
     # discovered pages automatically; this is an explicit, labelled shortcut).
@@ -110,7 +126,8 @@ if question:
     # Get RAG answer with loading indicator
     with st.chat_message("assistant"):
         with st.spinner(f"Searching the textbook… ({model})"):
-            result = answer(question, history=history, model=model)  # Call RAG pipeline with the picked model
+            # Pass the retrieval-mode toggle so the graph can be forced on/off per call.
+            result = answer(question, history=history, model=model, use_graph=use_graph)
         st.markdown(result["answer"])  # Display answer
         st.caption(f"answered by {model}")  # Show which model produced this answer
         render_graph_facts(result.get("graph_facts", []))  # Graph connections used
