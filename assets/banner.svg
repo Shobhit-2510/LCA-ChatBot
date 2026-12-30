@@ -1,0 +1,76 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 300" width="1200" height="300" role="img" aria-label="LCA ChatBot Hero Banner">
+  <defs>
+    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0f172a"/>
+      <stop offset="55%" stop-color="#0f292e"/>
+      <stop offset="100%" stop-color="#064e3b"/>
+    </linearGradient>
+    <linearGradient id="accentGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#34d399"/>
+      <stop offset="100%" stop-color="#2dd4bf"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="82%" cy="50%" r="40%">
+      <stop offset="0%" stop-color="#10b981" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#10b981" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+
+  <rect width="1200" height="300" rx="16" fill="url(#bgGrad)"/>
+  <rect width="1200" height="300" rx="16" fill="url(#glow)"/>
+  <rect x="1" y="1" width="1198" height="298" rx="15" fill="none" stroke="#1e293b" stroke-width="2"/>
+
+  <!-- Subtle geometric grid -->
+  <g stroke="#1e3a3a" stroke-width="1" opacity="0.45">
+    <line x1="740" y1="0" x2="740" y2="300"/>
+    <line x1="860" y1="0" x2="860" y2="300"/>
+    <line x1="980" y1="0" x2="980" y2="300"/>
+    <line x1="1100" y1="0" x2="1100" y2="300"/>
+    <line x1="700" y1="75" x2="1200" y2="75"/>
+    <line x1="700" y1="150" x2="1200" y2="150"/>
+    <line x1="700" y1="225" x2="1200" y2="225"/>
+  </g>
+
+  <!-- Knowledge Graph + Leaf Motif -->
+  <g stroke="#34d399" stroke-width="2" stroke-opacity="0.55" fill="none">
+    <line x1="870" y1="95" x2="965" y2="145"/>
+    <line x1="965" y1="145" x2="1075" y2="95"/>
+    <line x1="965" y1="145" x2="915" y2="220"/>
+    <line x1="965" y1="145" x2="1055" y2="215"/>
+    <line x1="870" y1="95" x2="1075" y2="95" stroke-dasharray="4 4"/>
+    <line x1="915" y1="220" x2="1055" y2="215" stroke-dasharray="4 4"/>
+  </g>
+
+  <!-- Graph Nodes -->
+  <g>
+    <circle cx="870" cy="95" r="10" fill="#0f172a" stroke="#34d399" stroke-width="2.5"/>
+    <circle cx="1075" cy="95" r="10" fill="#0f172a" stroke="#2dd4bf" stroke-width="2.5"/>
+    <circle cx="915" cy="220" r="9" fill="#0f172a" stroke="#2dd4bf" stroke-width="2.5"/>
+    <circle cx="1055" cy="215" r="9" fill="#0f172a" stroke="#34d399" stroke-width="2.5"/>
+    <!-- Central Leaf Node -->
+    <circle cx="965" cy="145" r="28" fill="#064e3b" stroke="url(#accentGrad)" stroke-width="3"/>
+    <path d="M954 156 C954 140, 968 131, 978 131 C978 145, 969 156, 954 156 Z" fill="#34d399"/>
+    <path d="M954 156 L970 140" stroke="#064e3b" stroke-width="2" stroke-linecap="round"/>
+  </g>
+
+  <!-- Accent Bar -->
+  <rect x="64" y="72" width="56" height="4" rx="2" fill="url(#accentGrad)"/>
+
+  <!-- Title & Subtitle -->
+  <text x="64" y="132" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="52" font-weight="700" fill="#f8fafc" letter-spacing="-0.5">LCA ChatBot</text>
+  <text x="64" y="176" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="21" font-weight="400" fill="#cbd5e1">Hybrid Vector-Graph RAG &amp; ISO 14067 Carbon Footprint Assistant</text>
+
+  <!-- Tech Pills -->
+  <g font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="13" font-weight="600">
+    <rect x="64" y="210" width="98" height="30" rx="15" fill="#134e4a" stroke="#2dd4bf" stroke-opacity="0.4"/>
+    <text x="113" y="230" text-anchor="middle" fill="#99f6e4">ChromaDB</text>
+
+    <rect x="174" y="210" width="104" height="30" rx="15" fill="#134e4a" stroke="#34d399" stroke-opacity="0.4"/>
+    <text x="226" y="230" text-anchor="middle" fill="#a7f3d0">NetworkX KG</text>
+
+    <rect x="290" y="210" width="94" height="30" rx="15" fill="#134e4a" stroke="#2dd4bf" stroke-opacity="0.4"/>
+    <text x="337" y="230" text-anchor="middle" fill="#99f6e4">Streamlit</text>
+
+    <rect x="396" y="210" width="128" height="30" rx="15" fill="#134e4a" stroke="#34d399" stroke-opacity="0.4"/>
+    <text x="460" y="230" text-anchor="middle" fill="#a7f3d0">ISO 14067 DOCX</text>
+  </g>
+</svg>
